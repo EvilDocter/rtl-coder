@@ -592,6 +592,14 @@ class Orchestrator:
                 return ctx.current_state
 
             target = ctx.correction.target_agent if ctx.correction else "rtl_coder"
+            stage_map = {
+                "rtl_coder": "RTL_GENERATION",
+                "verification_engineer": "VERIFICATION_GENERATION",
+                "architect": "ARCHITECTURE_DESIGN",
+                "script_engineer": "SCRIPT_ENGINEER",
+            }
+            target_stage_key = stage_map.get(target, "RTL_GENERATION")
+
             if target == "rtl_coder":
                 ctx.current_state = PipelineState.RTL_GENERATION
             elif target == "verification_engineer":
@@ -601,12 +609,24 @@ class Orchestrator:
             else:
                 ctx.current_state = PipelineState.RTL_GENERATION
 
+            # Reset downstream stages in live_status.json so UI visually loops back
+            status_file = ctx.run_paths.run_dir / "live_status.json"
+            if status_file.exists():
+                try:
+                    sdata = json.loads(status_file.read_text(encoding="utf-8"))
+                    for k in ("EDA_EXECUTION", "REVIEW", "REFLECTION"):
+                        if k in sdata.get("stages", {}):
+                            sdata["stages"][k]["status"] = "WAITING"
+                    status_file.write_text(json.dumps(sdata, indent=2), encoding="utf-8")
+                except Exception:
+                    pass
+
             self._update_live_status(
                 ctx=ctx,
-                stage_key=target.upper(),
+                stage_key=target_stage_key,
                 stage_status="RUNNING",
                 agent_name="Orchestrator",
-                task_desc=f"Starting repair cycle {ctx.iteration} targeting {target}",
+                task_desc=f"Repair cycle {ctx.iteration}/{ctx.max_iterations}: routing back to {target}",
                 log_message=f"Starting repair iteration {ctx.iteration} targeting {target}.",
             )
 

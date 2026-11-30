@@ -58,13 +58,16 @@ class RTLCoderAgent(BaseAgent[MicroArchitecture, RTLArtefact]):
         sanitized = re.sub(r"^\s*count\s*<=\s*reg_data\s*;\s*\n?", "", sanitized, flags=re.MULTILINE)
         sanitized = re.sub(r"\breg_data\b", "count", sanitized)
 
-        # Ensure memory array writes are present if memory array is declared
-        if re.search(r"\breg\s+\[\d+:\d+\]\s+mem\s*\[", sanitized) and not re.search(r"\bmem\s*\[[^\]]+\]\s*<=", sanitized):
-            sanitized = re.sub(
-                r"(\bwr_ptr\s*<=\s*wr_ptr\s*\+\s*1'b1\s*;)",
-                r"mem[wr_ptr] <= wr_data; \1",
-                sanitized
-            )
+        # Ensure memory array writes are present if any memory array (mem, mem_array, etc.) is declared
+        mem_match = re.search(r"\breg\s+\[\d+:\d+\]\s+([a-zA-Z_0-9]+)\s*\[", sanitized)
+        if mem_match:
+            mem_name = mem_match.group(1)
+            if not re.search(rf"\b{mem_name}\s*\[[^\]]+\]\s*<=", sanitized):
+                sanitized = re.sub(
+                    r"(\bwr_ptr\s*<=\s*wr_ptr\s*\+\s*1'b1\s*;)",
+                    rf"{mem_name}[wr_ptr] <= wr_data; \1",
+                    sanitized
+                )
 
         # Synchronous reset: ensure sensitivity list is @(posedge clk) only
         sanitized = re.sub(
@@ -142,7 +145,9 @@ class RTLCoderAgent(BaseAgent[MicroArchitecture, RTLArtefact]):
         prompt += (
             f"Rules: 1) Synthesizable Verilog-2001 only (no initial/#). 2) Use 'd/'h/'b literals accurately (never 8'b255). "
             f"3) Outputs in always blocks must be 'output reg'; continuous assign outputs must be 'output wire'. "
-            f"4) Assign directly to output ports (no next_count/count_reg). 5) Reset all regs under (!rst_n). "
-            f"6) Output valid JSON matching:\n{json.dumps(example_json, separators=(',', ':'))}"
+            f"4) Drive each reg in ONE always block only (never assign the same reg in two always blocks). "
+            f"5) Reset all regs under (!rst_n). "
+            f"6) For FIFOs: on write (wr_en && !full), write mem[wr_ptr] <= wr_data;. "
+            f"7) Output valid JSON matching:\n{json.dumps(example_json, separators=(',', ':'))}"
         )
         return prompt
