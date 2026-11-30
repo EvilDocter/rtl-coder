@@ -91,8 +91,11 @@ class OllamaClient:
                         {"role": "user", "content": current_prompt},
                     ],
                     "stream": False,
+                    "keep_alive": "10m",
                     "options": {
                         "temperature": request.temperature,
+                        "num_ctx": 2048,
+                        "num_predict": 800,
                     },
                 }
 

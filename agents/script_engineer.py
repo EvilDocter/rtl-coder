@@ -25,6 +25,55 @@ class ScriptEngineerAgent(BaseAgent[Dict[str, Any], EDAScriptArtefact]):
             temperature=temperature,
         )
 
+    def execute(
+        self,
+        input_data: Dict[str, Any],
+        run_id: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None,
+        max_repair_attempts: int = 2,
+    ) -> EDAScriptArtefact:
+        """Generates standard EDA scripts deterministically in <1ms; falls back to LLM for custom tools."""
+        tool = input_data.get("tool", "yosys")
+        top_module = input_data.get("top_module", "top")
+        sources = input_data.get("sources", [f"{top_module}.v"])
+        output_file = input_data.get("output_file", f"{top_module}_syn.v")
+        sources_str = " ".join(sources)
+
+        if tool == "yosys":
+            return EDAScriptArtefact(
+                tool="yosys",
+                script_type="tcl",
+                file_name=f"synth_{top_module}.ys",
+                script_content=(
+                    f"read_verilog {sources_str}\n"
+                    f"hierarchy -check -top {top_module}\n"
+                    f"proc; opt; memory; opt; fsm; opt; techmap; opt;\n"
+                    f"abc -g AND,NAND,OR,NOR,XOR,XNOR\n"
+                    f"clean\n"
+                    f"write_verilog -noattr {output_file}\n"
+                    f"stat\n"
+                ),
+                expected_outputs=[output_file],
+            )
+        if tool == "iverilog":
+            return EDAScriptArtefact(
+                tool="iverilog",
+                script_type="makefile",
+                file_name="Makefile",
+                script_content=(
+                    f"TOP = {top_module}\n"
+                    f"SOURCES = {sources_str}\n\n"
+                    f"all: sim\n\n"
+                    f"sim:\n"
+                    f"\tiverilog -o $(TOP).vvp $(SOURCES)\n"
+                    f"\tvvp $(TOP).vvp\n\n"
+                    f"clean:\n"
+                    f"\trm -f $(TOP).vvp waves.vcd\n"
+                ),
+                expected_outputs=[f"{top_module}.vvp"],
+            )
+        return super().execute(input_data, run_id=run_id, context=context, max_repair_attempts=max_repair_attempts)
+
     def validate_script(self, script: EDAScriptArtefact) -> bool:
         """Validates that the generated script contains necessary tool commands."""
         content = script.script_content.lower()

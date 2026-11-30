@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 from agents.base_agent import BaseAgent
 from gateway.gateway_client import InferenceGatewayClient
 from gateway.schemas import AgentRole
+from knowledge.patterns import get_pattern
 from schemas.hardware import MicroArchitecture, Requirements
 
 
@@ -33,6 +34,31 @@ class ArchitectAgent(BaseAgent[Requirements, MicroArchitecture]):
         is_fsm = "fsm" in mod_name or "fsm" in summary_text or "sequence" in summary_text or "fsm" in reqs_text
         is_fifo = "fifo" in mod_name or "fifo" in summary_text
         is_counter = "counter" in mod_name or "counter" in summary_text or "count" in summary_text
+        is_alu = "alu" in mod_name or "arithmetic" in summary_text
+        is_uart = "uart" in mod_name or "uart" in summary_text
+        is_spi = "spi" in mod_name or "spi" in summary_text
+
+        pattern_key = None
+        if is_fifo:
+            pattern_key = "synchronous_fifo"
+        elif is_fsm:
+            pattern_key = "sequence_fsm"
+        elif is_counter:
+            pattern_key = "synchronous_counter"
+        elif is_alu:
+            pattern_key = "alu"
+        elif is_uart:
+            pattern_key = "uart_transmitter"
+        elif is_spi:
+            pattern_key = "spi_master"
+
+        pattern_info = get_pattern(pattern_key) if pattern_key else {}
+        pattern_block = ""
+        if pattern_info:
+            pattern_block = (
+                f"\nReference Hardware Pattern Guidelines ({pattern_key}):\n"
+                f"{pattern_info.get('guidelines', '')}\n"
+            )
 
         if is_fsm:
             example_arch = {
@@ -93,7 +119,8 @@ class ArchitectAgent(BaseAgent[Requirements, MicroArchitecture]):
         prompt = (
             f"You are the Lead Hardware Architect Agent. Transform the following hardware requirements "
             f"into an unambiguous micro-architecture plan before RTL code is written.\n\n"
-            f"Requirements:\n{json.dumps(input_data.model_dump(), indent=2)}\n\n"
+            f"Requirements:\n{json.dumps(input_data.model_dump(), indent=2)}\n"
+            f"{pattern_block}\n"
             f"Specify internal registers, reset values, internal signals, FSM states/transitions (if any), "
             f"datapaths, and control logic.\n"
             f"Respond with a JSON object following this EXACT format (do NOT output schema definition):\n"

@@ -1,0 +1,9 @@
+Module Name: counter
+Description: 4-bit synchronous up-counter with synchronous active-low reset and enable.
+Port Specifications:
+- clk: 1-bit input clock
+- rst_n: 1-bit input synchronous active-low reset
+- en: 1-bit input enable signal
+- count: 4-bit output count value
+Behavior:
+On posedge clk, when rst_n is low, count resets to 4'd0. Otherwise, when en is high, count increments by 1.

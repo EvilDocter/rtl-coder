@@ -104,54 +104,45 @@ class RTLCoderAgent(BaseAgent[MicroArchitecture, RTLArtefact]):
 
     def format_prompt(self, input_data: MicroArchitecture, context: Optional[Dict[str, Any]] = None) -> str:
         prompt = (
-            f"You are the Senior RTL Coder Agent. Generate clean, synthesizable Verilog (IEEE 1364-2001) RTL "
-            f"implementing the given micro-architecture plan.\n\n"
-            f"MicroArchitecture Plan:\n{json.dumps(input_data.model_dump(), indent=2)}\n\n"
+            f"Generate clean, synthesizable Verilog-2001 RTL.\n"
+            f"Plan:{json.dumps(input_data.model_dump(), separators=(',', ':'))}\n"
         )
 
         if context and "requirements" in context:
-            prompt += f"Original Requirements:\n{json.dumps(context['requirements'], indent=2)}\n\n"
+            prompt += f"Reqs:{json.dumps(context['requirements'], separators=(',', ':'))}\n"
+
+        if context and "previous_rtl_code" in context:
+            prompt += f"Fix previous RTL:\n{context['previous_rtl_code']}\n"
 
         if context and "correction" in context:
-            prompt += (
-                f"### MANDATORY CORRECTION DIRECTIVES:\n"
-                f"Previous implementation failed EDA checks. Address these specific directives:\n"
-                f"{json.dumps(context['correction'], indent=2)}\n\n"
-            )
+            prompt += f"Corrections:{json.dumps(context['correction'], separators=(',', ':'))}\n"
 
         if context and "review" in context:
-            prompt += (
-                f"### PREVIOUS EDA REVIEW DEFECTS:\n"
-                f"{json.dumps(context['review'], indent=2)}\n\n"
-            )
+            prompt += f"Defects:{json.dumps(context['review'], separators=(',', ':'))}\n"
+
+        port_header = "  // ports"
+        if context and "requirements" in context and context["requirements"].get("ports"):
+            port_lines = []
+            for p in context["requirements"]["ports"]:
+                w = p.get("width_bits", 1)
+                w_str = f"[{w-1}:0] " if w > 1 else ""
+                direction = p.get("direction", "input")
+                ptype = "wire" if direction == "input" else "reg"
+                port_lines.append(f"  {direction} {ptype} {w_str}{p['name']}")
+            port_header = ",\n".join(port_lines)
 
         example_json = {
             "module_name": input_data.module_name,
             "language": "verilog",
             "top_module": input_data.module_name,
-            "rtl_code": f"module {input_data.module_name} (\n  // ports\n);\n  // synthesizable RTL logic\nendmodule",
+            "rtl_code": f"module {input_data.module_name} (\n{port_header}\n);\n  // synthesizable RTL logic\nendmodule",
             "design_notes": "Synchronous design",
         }
 
         prompt += (
-            f"Strict Hardware & Verilog Syntax Guidelines:\n"
-            f"1. Synthesizable Verilog only. No initial blocks, no # delays in RTL.\n"
-            f"2. CONSTANT LITERALS:\n"
-            f"   - For decimal numbers: use 'd' prefix: e.g. 8'd255, 8'd0, 16'd10. NEVER write 8'b255!\n"
-            f"   - For binary numbers: only use 0 or 1: e.g. 8'b11111111, 1'b0, 1'b1.\n"
-            f"   - For hexadecimal numbers: use 'h' prefix: e.g. 8'hFF, 8'h00.\n"
-            f"3. REG VS WIRE (CRITICAL):\n"
-            f"   - If an output is assigned inside an always block: declare as 'output reg [WIDTH-1:0] name;'. DO NOT add an 'assign name = ...' statement.\n"
-            f"   - If an output is assigned with continuous assign: declare as 'output wire name;'.\n"
-            f"   - NEVER use 'assign' on a signal declared as 'reg'.\n"
-            f"4. PREFER DIRECT PORT ASSIGNMENT:\n"
-            f"   Assign directly to output reg ports (e.g. 'count <= count + 1'b1;') inside the clocked always block.\n"
-            f"   DO NOT create intermediate registers like next_count or count_reg!\n"
-            f"5. All registers must be initialized to 0 under the reset clause (!rst_n).\n"
-            f"6. For memory arrays (e.g. FIFOs): on write (wr_en && !full), ensure the write statement is present: 'mem[wr_ptr] <= wr_data;'.\n"
-            f"7. Strictly ONE driver per reg.\n"
-            f"8. Provide the COMPLETE source code in the 'rtl_code' field with escaped newlines.\n\n"
-            f"Respond with a JSON object following this EXACT format (do NOT output the schema itself):\n"
-            f"{json.dumps(example_json, indent=2)}"
+            f"Rules: 1) Synthesizable Verilog-2001 only (no initial/#). 2) Use 'd/'h/'b literals accurately (never 8'b255). "
+            f"3) Outputs in always blocks must be 'output reg'; continuous assign outputs must be 'output wire'. "
+            f"4) Assign directly to output ports (no next_count/count_reg). 5) Reset all regs under (!rst_n). "
+            f"6) Output valid JSON matching:\n{json.dumps(example_json, separators=(',', ':'))}"
         )
         return prompt

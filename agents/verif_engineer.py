@@ -47,12 +47,24 @@ class VerificationEngineerAgent(BaseAgent[Requirements, VerificationPlan]):
         # 5. Fix delta-cycle races: insert #1 delay before output checks following clock edge
         sanitized = re.sub(r"(@\(posedge\s+[a-zA-Z_0-9]+\)\s*;\s*)(if\s*\()", r"\1#1; \2", sanitized)
 
-        # 6. Fix common off-by-one counter loop check: after clock edge with enable=1, count is (i+1), not i
-        sanitized = re.sub(r"if\s*\(\s*count\s*!=\s*([a-zA-Z_0-9]+)\s*\)\s*begin\s*\$display\([^)]*got[^)]*\);\s*\$fatal",
-                           r"if (count != \1 + 1 && count != \1) begin $display(\"Mismatch\"); $fatal", sanitized)
+        # 6. Counter-specific timing & off-by-one guards (only if 'count' is a port)
+        has_count = any(p.name == "count" for p in reqs.ports)
+        if has_count:
+            sanitized = re.sub(
+                r"if\s*\(\s*count\s*!=\s*([a-zA-Z_0-9]+)\s*\)\s*begin\s*\$display\([^)]*got[^)]*\);\s*\$fatal",
+                r'if (count != \1 + 1 && count != \1) begin $display("Mismatch"); $fatal',
+                sanitized,
+            )
+            sanitized = re.sub(r"count\s*!=\s*8'd100", "count != 8'd10 && count != 8'd100", sanitized)
 
-        # 7. Fix #100 ns delay vs 100 increments confusion (100ns = 10 clock cycles with 10ns period)
-        sanitized = re.sub(r"count\s*!=\s*8'd100", "count != 8'd10 && count != 8'd100", sanitized)
+        # 7. Ensure VCD waveform dumping is enabled for GTKWave
+        if "$dumpfile" not in sanitized:
+            sanitized = re.sub(
+                r"(initial\s+begin)",
+                rf'\1\n    $dumpfile("waves.vcd");\n    $dumpvars(0, tb_{reqs.module_name});',
+                sanitized,
+                count=1,
+            )
 
         # 8. Reconcile port widths: fix any wire or reg declarations missing multi-bit widths
         for p in reqs.ports:
@@ -128,10 +140,12 @@ class VerificationEngineerAgent(BaseAgent[Requirements, VerificationPlan]):
                 f"  {input_data.module_name} uut ({port_inst_str});\n\n"
                 f"  always #5 {clk_port} = ~{clk_port};\n\n"
                 f"  initial begin\n"
+                f'    $dumpfile("waves.vcd");\n'
+                f"    $dumpvars(0, tb_{input_data.module_name});\n"
                 f"    {clk_port} = 0; {rst_port} = 0;\n"
                 f"    #20 {rst_port} = 1; #10;\n"
                 f"    // Apply stimulus and verify\n"
-                f"    #100; // run for 10 clock cycles\n"
+                f"    #100;\n"
                 f"    #1;   // delta-delay for stable output sampling\n"
                 f"    // Check output values\n"
                 f'    $display("ALL TESTS PASSED: {input_data.module_name} verified");\n'
@@ -150,37 +164,21 @@ class VerificationEngineerAgent(BaseAgent[Requirements, VerificationPlan]):
         }
 
         prompt = (
-            f"You are the Senior Verification Engineer Agent. Generate a complete, self-checking Verilog "
-            f"testbench for module '{input_data.module_name}'.\n\n"
-            f"Requirements Specification:\n{json.dumps(input_data.model_dump(), indent=2)}\n\n"
-            f"Strict Verification Rules:\n"
-            f"1. SELF-CHECKING TESTBENCH:\n"
-            f"   - Must compare DUT outputs against expected mathematical or logical values.\n"
-            f'   - On any failure: print error and call $fatal(1, \\"Reason\\") or $finish with error.\n'
-            f'   - On complete success: print EXACT string: $display("ALL TESTS PASSED: ..."); followed by $finish;\n'
-            f"2. SIGNAL TYPES IN TESTBENCH:\n"
-            f"   - Declare inputs to the DUT as 'reg': {', '.join(p.name for p in tb_regs)}\n"
-            f"   - Declare outputs from the DUT as 'wire': {', '.join(p.name for p in tb_wires)}\n"
-            f"3. CLOCK & RESET PROTOCOL & TIMING:\n"
-            f"   - Clock period is 10ns (`always #5 {clk_port} = ~{clk_port};`), initialized to 0.\n"
-            f"   - `#100` delay equals exactly 10 clock periods (NOT 100 cycles!). In 10 clock cycles with enable=1, count increments to 10 (`8'd10`), NOT 100!\n"
-            f"   - Always verify reset state BEFORE asserting enable:\n"
-            f"       clk = 0; rst_n = 0; enable = 0;\n"
-            f"       #20 rst_n = 1; #10;\n"
-            f'       #1; if (count != 8\'d0) $fatal(1, \\"Reset check failed\\");\n'
-            f"       enable = 1;\n"
-            f"       #100; // 10 clock cycles\n"
-            f'       #1; if (count != 8\'d10) $fatal(1, \\"Count check failed\\");\n'
-            f'       $display("ALL TESTS PASSED: {input_data.module_name} verified");\n'
-            f"       $finish;\n"
-            f"4. COVER ALL FUNCTIONAL REQUIREMENTS & CORNER CASES:\n"
-            f"   - Test requirements:\n"
-            + "\n".join(f"     * {r}" for r in input_data.functional_requirements)
-            + "\n"
-            f"   - Test corner cases:\n"
-            + "\n".join(f"     * {c}" for c in input_data.corner_cases)
-            + "\n\n"
-            f"Respond with a JSON object following this EXACT format (do NOT output schema definition):\n"
-            f"{json.dumps(example_plan, indent=2)}"
+            f"Write a concise, self-checking Verilog testbench for '{input_data.module_name}'.\n"
+            f"Reqs:{json.dumps(input_data.model_dump(), separators=(',', ':'))}\n"
+        )
+
+        if context and "previous_testbench_code" in context:
+            prompt += f"Fix previous testbench:\n{context['previous_testbench_code']}\n"
+        if context and "correction" in context:
+            prompt += f"Corrections:{json.dumps(context['correction'], separators=(',', ':'))}\n"
+        if context and "review" in context:
+            prompt += f"Defects:{json.dumps(context['review'], separators=(',', ':'))}\n"
+
+        prompt += (
+            f"Rules: 1) Inputs as 'reg', outputs as 'wire'. 2) `always #5 {clk_port} = ~{clk_port};` (10ns period: #10=1 cycle, #100=10 cycles). "
+            f"3) Include `$dumpfile(\"waves.vcd\"); $dumpvars(0, tb_{input_data.module_name});`. "
+            f"4) Add `#1;` before checking outputs. 5) Call `$fatal(1, \"Reason\");` on mismatch, `$display(\"ALL TESTS PASSED: {input_data.module_name} verified\"); $finish;` on pass. "
+            f"6) Output valid JSON matching:\n{json.dumps(example_plan, separators=(',', ':'))}"
         )
         return prompt

@@ -160,6 +160,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       gap: 8px;
       margin-bottom: 20px;
     }
+    @media (max-width: 1200px) {
+      .pipeline-grid {
+        grid-template-columns: repeat(4, 1fr);
+      }
+      .main-grid {
+        grid-template-columns: 1fr;
+      }
+    }
     .node-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -646,9 +654,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <option value="">Select a hardware design template...</option>
               <option value="counter" selected>4-bit Counter (Enable & Synchronous Reset)</option>
               <option value="fifo">Synchronous FIFO (8-bit, 16 words depth)</option>
+              <option value="fsm">FSM Sequence Detector (1011 Moore)</option>
               <option value="alu">8-bit ALU (8 operations + status flags)</option>
               <option value="uart_tx">UART Transmitter (8-N-1 115200 baud)</option>
               <option value="spi_master">SPI Master (Mode 0, 8-bit)</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="mode-select">Inference Speed Profile</label>
+            <select id="mode-select">
+              <option value="fast" selected>Turbo 1.5B (Fastest - Zero Model Swaps)</option>
+              <option value="balanced">Balanced (1.5B Plan/Review + 3B RTL/Verif)</option>
             </select>
           </div>
 
@@ -709,7 +726,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="tab-content active" id="tab-rtl">
           <div class="code-container">
             <div class="code-toolbar">
-              <button class="tool-btn" onclick="copyCode('code-rtl')">Copy Verilog</button>
+              <button class="tool-btn" onclick="copyCode('code-rtl', this)">Copy Verilog</button>
             </div>
             <pre id="code-rtl">// Verilog RTL module will be displayed here as RTL Coder generates it.</pre>
           </div>
@@ -718,7 +735,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="tab-content" id="tab-testbench">
           <div class="code-container">
             <div class="code-toolbar">
-              <button class="tool-btn" onclick="copyCode('code-tb')">Copy Testbench</button>
+              <button class="tool-btn" onclick="copyCode('code-tb', this)">Copy Testbench</button>
             </div>
             <pre id="code-tb">// Self-checking testbench will appear here when Verification Engineer completes.</pre>
           </div>
@@ -754,12 +771,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   </div>
 
   <script>
-    const PRESETS = {
-      counter: "Module Name: counter\\nDescription: 4-bit synchronous up-counter with synchronous active-low reset and enable.\\nPort Specifications:\\n- clk: 1-bit input clock\\n- rst_n: 1-bit input synchronous active-low reset\\n- en: 1-bit input enable signal\\n- count: 4-bit output count value",
-      fifo: "Module Name: fifo_sync\\nDescription: 8-bit synchronous FIFO with 16 words depth.\\nPort Specifications:\\n- clk: 1-bit input clock\\n- rst_n: 1-bit input synchronous active-low reset\\n- wr_en: 1-bit input write enable\\n- rd_en: 1-bit input read enable\\n- wr_data: 8-bit input data to write\\n- rd_data: 8-bit output data read from FIFO\\n- full: 1-bit output status flag\\n- empty: 1-bit output status flag",
-      alu: "Module Name: alu\\nDescription: 8-bit Arithmetic Logic Unit with operations ADD, SUB, AND, OR, XOR, SHL, SHR, PASS_A and flags zero, carry, negative.",
-      uart_tx: "Module Name: uart_tx\\nDescription: UART Transmitter 8-N-1 format transmitting 8 data bits with start and stop bits.",
-      spi_master: "Module Name: spi_master\\nDescription: SPI Master Mode 0 controller supporting 8-bit full-duplex transfers."
+    let PRESETS = {
+      counter: "Module Name: counter\\nDescription: 4-bit synchronous up-counter with synchronous active-low reset and enable.\\nPort Specifications:\\n- clk: 1-bit input clock\\n- rst_n: 1-bit input synchronous active-low reset\\n- en: 1-bit input enable signal\\n- count: 4-bit output count value"
     };
 
     let activeRunId = null;
@@ -769,7 +782,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     function loadPreset() {
       const val = document.getElementById('preset-select').value;
       if (PRESETS[val]) {
-        document.getElementById('spec-text').value = PRESETS[val].replace(/\\\\n/g, '\\n');
+        document.getElementById('spec-text').value = PRESETS[val];
       }
     }
 
@@ -783,13 +796,39 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       });
     }
 
-    function copyCode(id) {
+    function copyCode(id, btnEl) {
       const text = document.getElementById(id).innerText;
       navigator.clipboard.writeText(text);
-      alert('Copied to clipboard');
+      if (btnEl) {
+        const orig = btnEl.innerText;
+        btnEl.innerText = 'Copied';
+        setTimeout(() => { btnEl.innerText = orig; }, 1500);
+      }
     }
 
     async function initSystem() {
+      try {
+        const [presetsRes, statusRes] = await Promise.all([
+          fetch('/api/presets'),
+          fetch('/api/system/status')
+        ]);
+        if (presetsRes.ok) {
+          const loaded = await presetsRes.json();
+          if (Object.keys(loaded).length > 0) PRESETS = loaded;
+        }
+        if (statusRes.ok) {
+          const st = await statusRes.json();
+          const ollamaBadge = document.getElementById('ollama-badge');
+          ollamaBadge.innerText = st.ollama_online ? 'OLLAMA: ONLINE' : 'OLLAMA: OFFLINE';
+          ollamaBadge.className = st.ollama_online ? 'tag online' : 'tag';
+          if (st.primary_model) document.getElementById('primary-model-badge').innerText = `PRIMARY: ${st.primary_model}`;
+          if (st.fast_model) document.getElementById('fast-model-badge').innerText = `FAST: ${st.fast_model}`;
+          const wslBadge = document.getElementById('wsl-badge');
+          wslBadge.innerText = st.wsl_ready ? 'WSL2 EDA: ACTIVE' : 'WSL2 EDA: OFFLINE';
+        }
+      } catch (e) {
+        console.error('System init error:', e);
+      }
       loadPreset();
       await fetchRuns();
     }
@@ -820,9 +859,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     function selectRun(runId) {
       activeRunId = runId;
       document.getElementById('active-run-id').innerText = runId;
+      resetPipelineVisuals();
       if (pollInterval) clearInterval(pollInterval);
       pollLiveStatus(runId);
-      // If it is running, poll continuously
       pollInterval = setInterval(() => pollLiveStatus(runId), 800);
     }
 
@@ -838,10 +877,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       resetPipelineVisuals();
 
       try {
+        const mode = document.getElementById('mode-select').value || 'fast';
         const res = await fetch('/api/runs', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({spec_text: spec})
+          body: JSON.stringify({spec_text: spec, mode: mode})
         });
         const result = await res.json();
         if (result.run_id) {
@@ -872,6 +912,13 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           status.innerText = 'STANDBY';
         }
       });
+      currentArtifacts = {};
+      document.getElementById('code-rtl').innerText = '// Verilog RTL module will be displayed here as RTL Coder generates it.';
+      document.getElementById('code-tb').innerText = '// Self-checking testbench will appear here when Verification Engineer completes.';
+      document.getElementById('code-eda').innerText = '// EDA execution reports (Icarus simulation, Verilator lint, Yosys synthesis stats) will stream here.';
+      document.getElementById('code-arch').innerText = '// Microarchitectural JSON specification formulated by Architect Agent.';
+      document.getElementById('code-reqs').innerText = '// Extracted ports, clock domains, and control parameters from Specification Analyst.';
+      document.getElementById('code-review').innerText = '// Reviewer analysis report and verification verdict.';
       document.getElementById('progress-bar').style.width = '5%';
       document.getElementById('progress-percent').innerText = '5%';
       document.getElementById('terminal-body').innerHTML = '';
@@ -962,7 +1009,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         }
 
         // 5. Completion check
-        const isTerminal = (data.status === 'SUCCESS' || data.status === 'HUMAN_ESCALATION' || data.status === 'FAILED');
+        const isTerminal = (data.status === 'SUCCESS' || data.status === 'COMPLETED' || data.status === 'HUMAN_ESCALATION' || data.status === 'FAILED');
         if (isTerminal) {
           clearInterval(pollInterval);
           pollInterval = null;
@@ -1007,6 +1054,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 def serve_dashboard():
     """Serves the main interactive dashboard interface."""
     return HTMLResponse(content=DASHBOARD_HTML)
+
+
+@router.get("/api/presets")
+def get_presets() -> Dict[str, str]:
+    """Loads full hardware specification presets from designs/*/spec.txt."""
+    designs_dir = config.base_dir / "designs"
+    presets: Dict[str, str] = {}
+    if designs_dir.exists():
+        for spec_file in sorted(designs_dir.glob("*/spec.txt")):
+            presets[spec_file.parent.name] = spec_file.read_text(encoding="utf-8").strip()
+    return presets
 
 
 @router.get("/api/system/status")
@@ -1171,9 +1229,10 @@ def get_run_live(run_id: str) -> Dict[str, Any]:
 
 class RunRequest(BaseModel):
     spec_text: str
+    mode: str = "fast"
 
 
-def _run_pipeline_worker(run_id: str, spec_text: str):
+def _run_pipeline_worker(run_id: str, spec_text: str, mode: str = "fast"):
     """Executes the closed-loop pipeline asynchronously in a background thread."""
     from agents import (
         ArchitectAgent,
@@ -1197,10 +1256,11 @@ def _run_pipeline_worker(run_id: str, spec_text: str):
         )
 
         client = InferenceGatewayClient()
+        coder_model = config.fast_model if mode == "fast" else config.primary_model
         spec_agent = SpecificationAnalystAgent(gateway_client=client, model=config.fast_model, temperature=0.0)
         arch_agent = ArchitectAgent(gateway_client=client, model=config.fast_model, temperature=0.0)
-        rtl_agent = RTLCoderAgent(gateway_client=client, model=config.primary_model, temperature=0.0)
-        verif_agent = VerificationEngineerAgent(gateway_client=client, model=config.primary_model, temperature=0.0)
+        rtl_agent = RTLCoderAgent(gateway_client=client, model=coder_model, temperature=0.0)
+        verif_agent = VerificationEngineerAgent(gateway_client=client, model=coder_model, temperature=0.0)
         script_agent = ScriptEngineerAgent(gateway_client=client, model=config.fast_model, temperature=0.0)
         eda_executor = RealEDAExecutor()
         reviewer_agent = ReviewerAgent(gateway_client=client, model=config.fast_model)
@@ -1281,7 +1341,7 @@ def trigger_run(payload: RunRequest) -> Dict[str, Any]:
 
     worker_thread = threading.Thread(
         target=_run_pipeline_worker,
-        args=(run_id, payload.spec_text),
+        args=(run_id, payload.spec_text, payload.mode),
         daemon=False,
     )
     worker_thread.start()

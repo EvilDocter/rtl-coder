@@ -1,0 +1,9 @@
+Module Name: fsm_detector
+Description: Synchronous Moore Finite State Machine detecting the overlapping binary sequence 1011.
+Port Specifications:
+- clk: 1-bit input clock
+- rst_n: 1-bit input synchronous active-low reset
+- in_bit: 1-bit input serial data bit
+- detected: 1-bit output flag asserted high for 1 clock cycle when sequence 1011 is detected
+Behavior:
+On posedge clk, when rst_n is low, state resets to IDLE and detected is 0. Otherwise, transitions through states matching 1 -> 10 -> 101 -> 1011 (overlapping allowed).

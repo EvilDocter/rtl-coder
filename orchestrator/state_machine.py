@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
+import inspect
 import json
 import subprocess
 from pathlib import Path
@@ -334,6 +335,8 @@ class Orchestrator:
             context: Dict[str, Any] = {}
             if ctx.requirements:
                 context["requirements"] = ctx.requirements.model_dump()
+            if ctx.rtl and ctx.rtl.rtl_code:
+                context["previous_rtl_code"] = ctx.rtl.rtl_code
             if ctx.correction:
                 context["correction"] = ctx.correction.model_dump()
             if ctx.review:
@@ -355,7 +358,10 @@ class Orchestrator:
                 log_message=f"RTL Coder synthesized '{ctx.rtl.module_name}.v' ({line_count} lines of clean Verilog).",
             )
 
-            ctx.current_state = PipelineState.VERIFICATION_GENERATION
+            if ctx.iteration > 0 and ctx.verification and ctx.verification.file_path and ctx.verification.file_path.exists():
+                ctx.current_state = PipelineState.EDA_EXECUTION
+            else:
+                ctx.current_state = PipelineState.VERIFICATION_GENERATION
             self._commit_state(ctx, f"Generated RTL: {ctx.rtl.module_name}.v")
             return ctx.current_state
 
@@ -373,7 +379,19 @@ class Orchestrator:
             )
 
             # Verification Engineer sees requirements, not the RTL code implementation!
-            ctx.verification = self.verif_agent.execute(ctx.requirements, run_id=ctx.run_id)
+            verif_context: Dict[str, Any] = {}
+            if ctx.verification and ctx.verification.testbench_code:
+                verif_context["previous_testbench_code"] = ctx.verification.testbench_code
+            if ctx.correction:
+                verif_context["correction"] = ctx.correction.model_dump()
+            if ctx.review:
+                verif_context["review"] = ctx.review.model_dump()
+
+            sig = inspect.signature(self.verif_agent.execute)
+            if "context" in sig.parameters and verif_context:
+                ctx.verification = self.verif_agent.execute(ctx.requirements, run_id=ctx.run_id, context=verif_context)
+            else:
+                ctx.verification = self.verif_agent.execute(ctx.requirements, run_id=ctx.run_id)
             tb_path = ctx.run_paths.verification_dir / f"tb_{ctx.verification.top_module}.v"
             with open(tb_path, "w", encoding="utf-8") as f:
                 f.write(ctx.verification.testbench_code)

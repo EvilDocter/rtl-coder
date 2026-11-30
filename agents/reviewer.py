@@ -122,11 +122,29 @@ class ReviewerAgent(BaseAgent[Dict[str, Any], ReviewFinding]):
             )
 
     def format_prompt(self, input_data: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> str:
+        example_finding = {
+            "status": "FAIL",
+            "summary": "Brief summary of the lint, compile, simulation, or synthesis defects",
+            "compilation_clean": True,
+            "simulation_clean": False,
+            "lint_clean": False,
+            "synthesis_clean": True,
+            "defects": [
+                {
+                    "category": "SYNTAX",
+                    "severity": "ERROR",
+                    "file": "module.v",
+                    "line": 12,
+                    "message": "Specific error message from EDA tool",
+                    "context": None,
+                }
+            ],
+        }
         prompt = (
             f"You are the Senior EDA Verification Reviewer Agent. Analyze these tool reports and generate a structured "
             f"ReviewFinding assessment with classification of any defects.\n\n"
             f"EDA Reports:\n{json.dumps(input_data, indent=2)}\n\n"
-            f"Respond with a JSON object following this EXACT schema:\n"
-            f"{self.output_schema.model_json_schema()}"
+            f"Respond with a JSON object following this EXACT format (do NOT output schema definition):\n"
+            f"{json.dumps(example_finding, indent=2)}"
         )
         return prompt
