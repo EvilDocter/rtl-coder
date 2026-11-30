@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from pydantic import BaseModel
 
 from eda.runner import WSLCommandRunner
@@ -16,256 +16,340 @@ from gateway.config import config
 
 router = APIRouter(tags=["Dashboard"])
 
-DASHBOARD_HTML = """<!DOCTYPE html>
+DASHBOARD_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RTL-Coder - Multi-Agent Hardware Synthesis & Verification Framework</title>
+  <meta name="theme-color" content="#0c0d10">
+  <title>RTL-Coder — Hardware Synthesis &amp; Verification Workbench</title>
   <style>
     :root {
-      --bg: #0b0f19;
-      --surface: #111827;
-      --surface-card: #162032;
-      --surface-hover: #1e293b;
-      --border: #1f293d;
-      --border-bright: #334155;
-      --accent: #38bdf8;
-      --accent-glow: rgba(56, 189, 248, 0.25);
-      --success: #22c55e;
-      --success-glow: rgba(34, 197, 94, 0.2);
-      --warning: #f59e0b;
-      --error: #ef4444;
-      --text-primary: #f8fafc;
-      --text-secondary: #94a3b8;
-      --text-muted: #64748b;
-      --font-mono: ui-monospace, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color-scheme: dark;
+      --bg: #0c0d10;
+      --surface: #12141a;
+      --surface-raised: #181b22;
+      --surface-hover: #1e222b;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text-primary: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #60a5fa;
+      --accent-subtle: rgba(96, 165, 250, 0.12);
+      --btn-primary-bg: #f4f4f5;
+      --btn-primary-fg: #0c0d10;
+      --pass: #4ade80;
+      --pass-bg: rgba(74, 222, 128, 0.08);
+      --pass-border: rgba(74, 222, 128, 0.25);
+      --repair: #fbbf24;
+      --repair-bg: rgba(251, 191, 36, 0.08);
+      --repair-border: rgba(251, 191, 36, 0.28);
+      --fail: #f87171;
+      --fail-bg: rgba(248, 113, 113, 0.08);
+      --fail-border: rgba(248, 113, 113, 0.28);
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", Consolas, Menlo, monospace;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html {
       background-color: var(--bg);
       color: var(--text-primary);
       font-family: var(--font-sans);
-      font-size: 13px;
+      font-size: 14px;
       line-height: 1.5;
-      padding: 24px 32px;
       -webkit-font-smoothing: antialiased;
     }
-    header {
+
+    body {
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 24px 28px 36px;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Header */
+    .topbar {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 18px;
+      gap: 16px;
+      padding-bottom: 20px;
       margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
     }
-    .brand-title {
-      font-size: 16px;
-      font-weight: 700;
-      letter-spacing: -0.3px;
-      color: #fff;
+    .brand {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
+    }
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      background: var(--surface-raised);
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+      text-wrap: balance;
     }
     .brand-sub {
       font-size: 12px;
       color: var(--text-secondary);
-      margin-top: 2px;
+      margin-top: 1px;
     }
-    .system-status {
+    .env-strip {
       display: flex;
-      gap: 8px;
       align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
     }
-    .tag {
+    .env-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       font-family: var(--font-mono);
       font-size: 11px;
-      padding: 3px 8px;
+      font-variant-numeric: tabular-nums;
+      padding: 4px 10px;
       border-radius: 4px;
-      border: 1px solid var(--border);
       background: var(--surface);
+      border: 1px solid var(--border);
       color: var(--text-secondary);
     }
-    .tag.online {
-      color: #4ade80;
-      border-color: rgba(34, 197, 94, 0.3);
-      background: rgba(34, 197, 94, 0.08);
+    .env-pill.online {
+      color: var(--pass);
+      border-color: var(--pass-border);
+      background: var(--pass-bg);
     }
-    .tag.model {
+    .env-pill.accent {
       color: var(--accent);
-      border-color: rgba(56, 189, 248, 0.3);
-      background: rgba(56, 189, 248, 0.08);
+      border-color: rgba(96, 165, 250, 0.25);
+      background: var(--accent-subtle);
     }
 
-    /* Active Run Progress Bar */
-    .progress-bar-container {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 10px 14px;
-      margin-bottom: 20px;
+    /* Live Status Bar */
+    .status-bar {
       display: flex;
       align-items: center;
       gap: 16px;
-    }
-    .progress-bar-outer {
-      flex: 1;
-      height: 6px;
-      background: #1e293b;
-      border-radius: 3px;
-      overflow: hidden;
-    }
-    .progress-bar-inner {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #38bdf8, #818cf8);
-      border-radius: 3px;
-      transition: width 0.4s ease;
-    }
-    .progress-info {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 12px;
-      white-space: nowrap;
-    }
-    .progress-info .agent-badge {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--accent);
-      background: rgba(56, 189, 248, 0.12);
-      padding: 2px 7px;
-      border-radius: 3px;
-      border: 1px solid rgba(56, 189, 248, 0.25);
-    }
-
-    /* Pipeline 8-Node Grid */
-    .section-label {
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
-      color: var(--text-secondary);
-      margin-bottom: 10px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .pipeline-grid {
-      display: grid;
-      grid-template-columns: repeat(8, 1fr);
-      gap: 8px;
-      margin-bottom: 20px;
-    }
-    @media (max-width: 1200px) {
-      .pipeline-grid {
-        grid-template-columns: repeat(4, 1fr);
-      }
-      .main-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    .node-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 10px 10px;
-      position: relative;
-      transition: all 0.25s ease;
-      min-height: 84px;
+      padding: 12px 16px;
+      margin-bottom: 20px;
+    }
+    .status-agent {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      transition: background-color 180ms var(--ease-out);
+    }
+    .status-dot.running {
+      background: var(--accent);
+      animation: dot-breathe 1.6s ease-in-out infinite;
+    }
+    .status-dot.success { background: var(--pass); }
+    .status-dot.failed { background: var(--fail); }
+
+    @keyframes dot-breathe {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .status-desc {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .progress-track {
+      width: 180px;
+      height: 4px;
+      background: var(--surface-raised);
+      border-radius: 2px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      border-radius: 2px;
+      transition: width 240ms var(--ease-out);
+    }
+    .status-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    /* Section Header */
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .section-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+    .section-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+    }
+
+    /* 8-Stage Agent Sequence */
+    .pipeline-grid {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    @media (max-width: 1240px) {
+      .pipeline-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      .pipeline-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .stage-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      min-height: 92px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
+      transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out), transform 180ms var(--ease-out);
     }
-    .node-card .node-header {
+    .stage-top {
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
-      margin-bottom: 4px;
+      align-items: center;
+      gap: 6px;
     }
-    .node-card .role-title {
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.3px;
+    .stage-name-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .stage-icon {
+      color: var(--text-muted);
+      flex-shrink: 0;
+      display: inline-flex;
+      transition: color 180ms var(--ease-out);
+    }
+    .stage-name {
+      font-size: 12px;
+      font-weight: 500;
       color: var(--text-primary);
-    }
-    .node-card .model-pill {
-      font-family: var(--font-mono);
-      font-size: 9px;
-      padding: 1px 4px;
-      border-radius: 3px;
-      background: rgba(255,255,255,0.06);
-      color: var(--text-muted);
-    }
-    .node-card .node-status {
-      font-family: var(--font-mono);
-      font-size: 10px;
-      font-weight: 600;
-      letter-spacing: 0.4px;
-      color: var(--text-muted);
-      margin-top: 2px;
-    }
-    .node-card .node-detail {
-      font-size: 10px;
-      color: var(--text-secondary);
-      line-height: 1.3;
-      margin-top: 4px;
+      white-space: nowrap;
       overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .stage-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      background: var(--surface-raised);
+      padding: 1px 5px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+    .stage-state {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 6px;
+    }
+    .stage-detail {
+      font-size: 11px;
+      color: var(--text-secondary);
+      line-height: 1.35;
+      margin-top: 4px;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
+      overflow: hidden;
     }
 
-    /* Node States & Animated Pulses */
-    @keyframes pulse-working {
-      0% {
-        border-color: #38bdf8;
-        box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.4);
-      }
-      50% {
-        border-color: #818cf8;
-        box-shadow: 0 0 0 5px rgba(56, 189, 248, 0);
-      }
-      100% {
-        border-color: #38bdf8;
-        box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.4);
-      }
+    .stage-card.running {
+      border-color: rgba(96, 165, 250, 0.55);
+      background: var(--surface-raised);
+      transform: translateY(-1px);
     }
-    .node-card.running {
-      animation: pulse-working 1.6s infinite ease-in-out;
-      background: rgba(56, 189, 248, 0.05);
-    }
-    .node-card.running .node-status {
+    .stage-card.running .stage-icon,
+    .stage-card.running .stage-state {
       color: var(--accent);
     }
-    .node-card.done {
-      border-color: rgba(34, 197, 94, 0.4);
-      background: rgba(34, 197, 94, 0.04);
+    .stage-card.done {
+      border-color: var(--pass-border);
+      background: var(--pass-bg);
     }
-    .node-card.done .node-status {
-      color: var(--success);
+    .stage-card.done .stage-icon,
+    .stage-card.done .stage-state {
+      color: var(--pass);
     }
-    .node-card.failed {
-      border-color: rgba(239, 68, 68, 0.4);
-      background: rgba(239, 68, 68, 0.04);
+    .stage-card.failed {
+      border-color: var(--repair-border);
+      background: var(--repair-bg);
     }
-    .node-card.failed .node-status {
-      color: var(--error);
+    .stage-card.failed .stage-icon,
+    .stage-card.failed .stage-state {
+      color: var(--repair);
     }
 
-    /* Main Content Layout */
-    .main-grid {
+    /* Main Workbench Grid */
+    .workbench {
       display: grid;
-      grid-template-columns: 360px 1fr;
+      grid-template-columns: 352px minmax(0, 1fr);
       gap: 20px;
       align-items: start;
     }
+    @media (max-width: 1024px) {
+      .workbench { grid-template-columns: minmax(0, 1fr); }
+    }
 
-    /* Left Control Panel */
     .panel {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -275,500 +359,570 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .panel-header {
       padding: 12px 16px;
       border-bottom: 1px solid var(--border);
-      background: var(--surface-card);
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-primary);
+      background: var(--surface-raised);
       display: flex;
       justify-content: space-between;
       align-items: center;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
     }
     .panel-body {
       padding: 16px;
     }
-    .field-group {
+
+    .field {
       margin-bottom: 14px;
     }
     .field-label {
-      font-size: 11px;
-      font-weight: 600;
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
       color: var(--text-secondary);
       margin-bottom: 6px;
-      display: block;
     }
-    select, textarea, input {
+    select, textarea {
       width: 100%;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 4px;
+      background-color: var(--bg);
       color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
       font-family: var(--font-sans);
-      font-size: 12px;
+      font-size: 13px;
       padding: 8px 10px;
-      outline: none;
-      transition: border-color 0.15s ease;
+      transition: border-color 160ms var(--ease-out);
     }
-    select:focus, textarea:focus, input:focus {
+    select:hover, textarea:hover {
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+    select:focus, textarea:focus {
+      outline: none;
       border-color: var(--accent);
     }
     textarea {
       font-family: var(--font-mono);
       font-size: 12px;
+      line-height: 1.5;
+      min-height: 148px;
       resize: vertical;
-      min-height: 120px;
-      line-height: 1.4;
     }
-    .btn {
+
+    .btn-primary, .btn-secondary {
       width: 100%;
-      background: #2563eb;
-      color: #fff;
-      border: none;
-      border-radius: 4px;
-      font-size: 12px;
-      font-weight: 600;
-      padding: 10px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-      display: flex;
+      display: inline-flex;
       justify-content: center;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
+      border-radius: 4px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 9px 14px;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), opacity 160ms var(--ease-out);
     }
-    .btn:hover:not(:disabled) {
-      background: #1d4ed8;
+    .btn-primary {
+      background: var(--btn-primary-bg);
+      color: var(--btn-primary-fg);
+      border: 1px solid transparent;
     }
-    .btn:disabled {
-      background: #1e293b;
-      color: var(--text-muted);
+    .btn-primary:hover:not(:disabled) {
+      background: #e4e4e7;
+    }
+    .btn-primary:disabled {
+      opacity: 0.45;
       cursor: not-allowed;
     }
     .btn-secondary {
-      background: var(--surface-card);
-      border: 1px solid var(--border);
-      color: var(--text-primary);
       margin-top: 8px;
+      background: var(--surface-raised);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
     }
     .btn-secondary:hover:not(:disabled) {
       background: var(--surface-hover);
     }
 
-    /* Run History List */
+    .inline-notice {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      min-height: 18px;
+    }
+    .inline-notice.error { color: var(--fail); }
+    .inline-notice.ok { color: var(--pass); }
+
+    /* Past Executions */
+    .history-wrap {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
     .history-list {
-      max-height: 160px;
+      max-height: 200px;
       overflow-y: auto;
-      margin-top: 14px;
       border: 1px solid var(--border);
       border-radius: 4px;
+      background: var(--bg);
     }
     .history-item {
-      padding: 8px 10px;
+      width: 100%;
+      background: transparent;
+      border: none;
       border-bottom: 1px solid var(--border);
-      cursor: pointer;
+      padding: 8px 10px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 11px;
       font-family: var(--font-mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
       color: var(--text-secondary);
-      transition: background 0.15s ease;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
     }
-    .history-item:last-child {
-      border-bottom: none;
-    }
+    .history-item:last-child { border-bottom: none; }
     .history-item:hover {
       background: var(--surface-hover);
       color: var(--text-primary);
     }
     .history-item.active {
-      background: rgba(56, 189, 248, 0.1);
-      color: var(--accent);
-      border-left: 2px solid var(--accent);
+      background: var(--accent-subtle);
+      color: var(--text-primary);
+      box-shadow: inset 2px 0 0 var(--accent);
     }
+    .history-status { font-weight: 500; }
+    .history-status.pass { color: var(--pass); }
+    .history-status.running { color: var(--accent); }
+    .history-status.fail { color: var(--repair); }
 
-    /* Right Main Display Area */
-    .right-column {
+    /* Right Output Column */
+    .output-col {
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      gap: 16px;
+      min-width: 0;
     }
 
-    /* Live Activity Stream Terminal */
-    .terminal-panel {
-      background: #07090e;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      overflow: hidden;
-    }
-    .terminal-header {
-      background: #0d121c;
-      padding: 8px 14px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--text-secondary);
-    }
-    .terminal-indicator {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--text-muted);
-    }
-    .dot.live {
-      background: #22c55e;
-      box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
-    }
-    .terminal-body {
-      height: 140px;
+    /* Live Activity Terminal */
+    .console-body {
+      height: 156px;
       overflow-y: auto;
-      padding: 10px 14px;
+      padding: 12px 16px;
+      background: var(--bg);
       font-family: var(--font-mono);
-      font-size: 11px;
-      line-height: 1.6;
+      font-size: 12px;
+      line-height: 1.55;
+      font-variant-numeric: tabular-nums;
     }
-    .log-line {
+    .log-row {
       display: flex;
-      gap: 8px;
-      margin-bottom: 2px;
-      animation: fadeIn 0.2s ease-in;
+      gap: 10px;
+      padding: 1px 0;
+      animation: row-in 180ms var(--ease-out);
     }
-    .log-time {
-      color: var(--text-muted);
-    }
-    .log-agent {
-      color: var(--accent);
-      font-weight: 600;
-    }
-    .log-msg {
-      color: #cbd5e1;
+    .log-time { color: var(--text-muted); flex-shrink: 0; }
+    .log-agent { color: var(--accent); font-weight: 500; flex-shrink: 0; }
+    .log-msg { color: var(--text-primary); word-break: break-word; }
+
+    @keyframes row-in {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
     }
 
     /* Collateral Tabs */
-    .tabs-header {
+    .tabs-bar {
       display: flex;
+      gap: 2px;
+      padding: 0 12px;
       border-bottom: 1px solid var(--border);
-      background: var(--surface-card);
-      padding: 0 8px;
+      background: var(--surface-raised);
+      overflow-x: auto;
     }
     .tab-btn {
       background: transparent;
       border: none;
+      border-bottom: 2px solid transparent;
       color: var(--text-secondary);
+      font-family: var(--font-sans);
       font-size: 12px;
       font-weight: 500;
-      padding: 10px 14px;
+      padding: 10px 12px;
       cursor: pointer;
-      border-bottom: 2px solid transparent;
-      transition: all 0.15s ease;
+      white-space: nowrap;
+      transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
     }
-    .tab-btn:hover {
+    .tab-btn:hover { color: var(--text-primary); }
+    .tab-btn[aria-selected="true"] {
       color: var(--text-primary);
-    }
-    .tab-btn.active {
-      color: var(--accent);
       border-bottom-color: var(--accent);
-      font-weight: 600;
-    }
-    .tab-content {
-      display: none;
-      padding: 16px;
-      animation: fadeIn 0.2s ease-out;
-    }
-    .tab-content.active {
-      display: block;
     }
 
-    /* Code View Area */
-    .code-container {
-      position: relative;
+    .tab-panel {
+      display: none;
+      padding: 16px;
+      animation: panel-in 180ms var(--ease-out);
     }
-    .code-toolbar {
+    .tab-panel.active { display: block; }
+
+    @keyframes panel-in {
+      from { opacity: 0; transform: translateY(2px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .code-wrap { position: relative; }
+    .code-action {
       position: absolute;
-      top: 8px;
-      right: 8px;
-      z-index: 10;
-      display: flex;
-      gap: 6px;
-    }
-    .tool-btn {
-      background: var(--surface);
-      border: 1px solid var(--border-bright);
+      top: 10px;
+      right: 10px;
+      z-index: 2;
+      background: var(--surface-raised);
+      border: 1px solid var(--border-strong);
       color: var(--text-secondary);
+      font-family: var(--font-sans);
       font-size: 11px;
-      padding: 3px 8px;
+      font-weight: 500;
+      padding: 4px 10px;
       border-radius: 4px;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
     }
-    .tool-btn:hover {
+    .code-action:hover {
       background: var(--surface-hover);
-      color: #fff;
+      color: var(--text-primary);
     }
+
     pre {
-      background: #07090e;
+      background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 4px;
       padding: 14px;
       font-family: var(--font-mono);
       font-size: 12px;
-      line-height: 1.5;
-      overflow-x: auto;
+      line-height: 1.55;
+      color: var(--text-primary);
+      overflow: auto;
       max-height: 440px;
-      color: #e2e8f0;
       white-space: pre-wrap;
+      word-break: break-word;
     }
 
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(2px); }
-      to { opacity: 1; transform: translateY(0); }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
 
-  <header>
+  <header class="topbar">
     <div class="brand">
-      <div class="brand-title">RTL-CODER ARCHITECTURE FRAMEWORK</div>
-      <div class="brand-sub">Multi-Agent RTL Design, Verification & Automated EDA Suite</div>
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="4" width="16" height="16" rx="2"/>
+          <rect x="9" y="9" width="6" height="6"/>
+          <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="brand-title">RTL-Coder Workbench</h1>
+        <p class="brand-sub">Multi-agent Verilog synthesis, verification, and WSL2 EDA loop</p>
+      </div>
     </div>
-    <div class="system-status">
-      <span class="tag online" id="wsl-badge">WSL2 EDA: ACTIVE</span>
-      <span class="tag model" id="primary-model-badge">PRIMARY: qwen2.5-coder:3b</span>
-      <span class="tag" id="fast-model-badge">FAST: qwen2.5-coder:1.5b</span>
-      <span class="tag" id="ollama-badge">OLLAMA: READY</span>
+
+    <div class="env-strip" aria-label="Environment status">
+      <span class="env-pill online" id="wsl-badge">WSL2 EDA: Active</span>
+      <span class="env-pill accent" id="primary-model-badge">Primary: qwen2.5-coder:3b</span>
+      <span class="env-pill" id="fast-model-badge">Fast: qwen2.5-coder:1.5b</span>
+      <span class="env-pill" id="ollama-badge">Ollama: Checking…</span>
     </div>
   </header>
 
-  <!-- Live Progress & Spotlight Bar -->
-  <div class="progress-bar-container">
-    <div class="progress-info">
-      <span class="agent-badge" id="spotlight-agent">STANDBY</span>
-      <span id="spotlight-desc" style="color: var(--text-secondary);">Ready for hardware specification input.</span>
-    </div>
-    <div class="progress-bar-outer">
-      <div class="progress-bar-inner" id="progress-bar"></div>
-    </div>
-    <div class="progress-info" style="font-family: var(--font-mono);" id="progress-percent">0%</div>
-  </div>
-
-  <!-- 8 Pipeline Agent Cards -->
-  <div class="section-label">
-    <span>Agent Execution Sequence</span>
-    <span id="run-state-badge" style="font-family: var(--font-mono); font-weight: normal; color: var(--text-muted);">PIPELINE: IDLE</span>
-  </div>
-
-  <div class="pipeline-grid">
-    <div class="node-card" id="card-SPEC_ANALYSIS">
-      <div class="node-header">
-        <span class="role-title">Spec Analyst</span>
-        <span class="model-pill">1.5B</span>
+  <main>
+    <!-- Live Status Bar -->
+    <section class="status-bar" aria-live="polite" aria-label="Pipeline execution status">
+      <div class="status-agent">
+        <span class="status-dot" id="spotlight-dot"></span>
+        <span id="spotlight-agent">Standby</span>
       </div>
-      <div class="node-status" id="status-SPEC_ANALYSIS">STANDBY</div>
-      <div class="node-detail" id="detail-SPEC_ANALYSIS">Requirements synthesis & interface extraction</div>
-    </div>
-
-    <div class="node-card" id="card-ARCHITECTURE_DESIGN">
-      <div class="node-header">
-        <span class="role-title">Architect</span>
-        <span class="model-pill">1.5B</span>
+      <div class="status-desc" id="spotlight-desc">Select a hardware preset or enter a specification to begin</div>
+      <div class="progress-track" aria-hidden="true">
+        <div class="progress-fill" id="progress-bar"></div>
       </div>
-      <div class="node-status" id="status-ARCHITECTURE_DESIGN">STANDBY</div>
-      <div class="node-detail" id="detail-ARCHITECTURE_DESIGN">FSM state encoding & datapath partitioning</div>
-    </div>
+      <div class="status-meta" id="progress-percent">0%</div>
+    </section>
 
-    <div class="node-card" id="card-RTL_GENERATION">
-      <div class="node-header">
-        <span class="role-title">RTL Coder</span>
-        <span class="model-pill">3B</span>
+    <!-- 8-Stage Execution Sequence -->
+    <section aria-label="Agent execution sequence">
+      <div class="section-head">
+        <h2 class="section-title">Agent execution sequence</h2>
+        <span class="section-meta" id="run-state-badge">Idle</span>
       </div>
-      <div class="node-status" id="status-RTL_GENERATION">STANDBY</div>
-      <div class="node-detail" id="detail-RTL_GENERATION">Synthesizable Verilog RTL module coding</div>
-    </div>
 
-    <div class="node-card" id="card-VERIFICATION_GENERATION">
-      <div class="node-header">
-        <span class="role-title">Verif Engineer</span>
-        <span class="model-pill">3B</span>
+      <div class="pipeline-grid">
+        <div class="stage-card" id="card-SPEC_ANALYSIS">
+          <div>
+            <div class="stage-top">
+              <div class="stage-name-wrap">
+                <span class="stage-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                </span>
+                <span class="stage-name">Spec Analyst</span>
+              </div>
+              <span class="stage-badge">1.5B</span>
+            </div>
+            <div class="stage-state" id="status-SPEC_ANALYSIS">Standby</div>
+          </div>
+          <div class="stage-detail" id="detail-SPEC_ANALYSIS">Extract ports, clock &amp; resets</div>
+        </div>
+
+        <div class="stage-card" id="card-ARCHITECTURE_DESIGN">
+          <div>
+            <div class="stage-top">
+              <div class="stage-name-wrap">
+                <span class="stage-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                </span>
+                <span class="stage-name">Architect</span>
+              </div>
+              <span class="stage-badge">1.5B</span>
+            </div>
+            <div class="stage-state" id="status-ARCHITECTURE_DESIGN">Standby</div>
+          </div>
+          <div class="stage-detail" id="detail-ARCHITECTURE_DESIGN">FSM &amp; datapath plan</div>
+        </div>
+
+        <div class="stage-card" id="card-RTL_GENERATION">
+          <div>
+            <div class="stage-top">
+              <div class="stage-name-wrap">
+                <span class="stage-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                </span>
+                <span class="stage-name">RTL Coder</span>
+              </div>
+              <span class="stage-badge" id="badge-rtl">1.5B</span>
+            </div>
+            <div class="stage-state" id="status-RTL_GENERATION">Standby</div>
+          </div>
+          <div class="stage-detail" id="detail-RTL_GENERATION">Synthesizable Verilog-2001</div>
+        </div>
+
+        <div class="stage-card" id="card-VERIFICATION_GENERATION">
+          <div>
+            <div class="stage-top">
+              <div class="stage-name-wrap">
+                <span class="stage-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                </span>
+                <span class="stage-name">Verif Engineer</span>
+              </div>
+              <span class="stage-badge" id="badge-verif">1.5B</span>
+            </div>
+            <div class="stage-state" id="status-VERIFICATION_GENERATION">Standby</div>
+          </div>
+          <div class="stage-detail" id="detail-VERIFICATION_GENERATION">Self-checking testbench</div>
+        </div>
+
+        <div class="stage-card" id="card-SCRIPT_ENGINEER">
+          <div>
+            <div class="stage-top">
+              <div class="stage-name-wrap">
+                <span class="stage-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                </span>
+                <span class="stage-name">Script Engineer</span>
+              </div>
+              <span class="stage-badge">Auto</span>
+            </div>
+            <div class="stage-state" id="status-SCRIPT_ENGINEER">Standby</div>
+          </div>
+          <div class="stage-detail" id="detail-SCRIPT_ENGINEER">Yosys &amp; sim automation</div>
+        </div>
+
+        <div class="stage-card" id="card-EDA_EXECUTION">
+          <div>
+            <div class="stage-top">
+              <div class="stage-name-wrap">
+                <span class="stage-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                </span>
+                <span class="stage-name">EDA Engine</span>
+              </div>
+              <span class="stage-badge">WSL2</span>
+            </div>
+            <div class="stage-state" id="status-EDA_EXECUTION">Standby</div>
+          </div>
+          <div class="stage-detail" id="detail-EDA_EXECUTION">Verilator, Icarus, Yosys</div>
+        </div>
+
+        <div class="stage-card" id="card-REVIEW">
+          <div>
+            <div class="stage-top">
+              <div class="stage-name-wrap">
+                <span class="stage-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                </span>
+                <span class="stage-name">Reviewer</span>
+              </div>
+              <span class="stage-badge">Audit</span>
+            </div>
+            <div class="stage-state" id="status-REVIEW">Standby</div>
+          </div>
+          <div class="stage-detail" id="detail-REVIEW">Pass or repair verdict</div>
+        </div>
+
+        <div class="stage-card" id="card-REFLECTION">
+          <div>
+            <div class="stage-top">
+              <div class="stage-name-wrap">
+                <span class="stage-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </span>
+                <span class="stage-name">Reflection</span>
+              </div>
+              <span class="stage-badge">1.5B</span>
+            </div>
+            <div class="stage-state" id="status-REFLECTION">Standby</div>
+          </div>
+          <div class="stage-detail" id="detail-REFLECTION">Root-cause repair routing</div>
+        </div>
       </div>
-      <div class="node-status" id="status-VERIFICATION_GENERATION">STANDBY</div>
-      <div class="node-detail" id="detail-VERIFICATION_GENERATION">Self-checking testbench with safety watchdog</div>
-    </div>
+    </section>
 
-    <div class="node-card" id="card-SCRIPT_ENGINEER">
-      <div class="node-header">
-        <span class="role-title">Script Engineer</span>
-        <span class="model-pill">1.5B</span>
-      </div>
-      <div class="node-status" id="status-SCRIPT_ENGINEER">STANDBY</div>
-      <div class="node-detail" id="detail-SCRIPT_ENGINEER">Yosys synthesis script & Makefile automation</div>
-    </div>
-
-    <div class="node-card" id="card-EDA_EXECUTION">
-      <div class="node-header">
-        <span class="role-title">EDA Engine</span>
-        <span class="model-pill">WSL2</span>
-      </div>
-      <div class="node-status" id="status-EDA_EXECUTION">STANDBY</div>
-      <div class="node-detail" id="detail-EDA_EXECUTION">Icarus compile/sim, Verilator lint, Yosys synth</div>
-    </div>
-
-    <div class="node-card" id="card-REVIEW">
-      <div class="node-header">
-        <span class="role-title">Reviewer</span>
-        <span class="model-pill">1.5B</span>
-      </div>
-      <div class="node-status" id="status-REVIEW">STANDBY</div>
-      <div class="node-detail" id="detail-REVIEW">Simulation metrics audit & PASS/REPAIR judgment</div>
-    </div>
-
-    <div class="node-card" id="card-REFLECTION">
-      <div class="node-header">
-        <span class="role-title">Reflection</span>
-        <span class="model-pill">1.5B</span>
-      </div>
-      <div class="node-status" id="status-REFLECTION">STANDBY</div>
-      <div class="node-detail" id="detail-REFLECTION">Root-cause diagnosis & targeted self-repair loop</div>
-    </div>
-  </div>
-
-  <!-- Main Grid: Controls Left, Live Output Right -->
-  <div class="main-grid">
-
-    <!-- Controls Column -->
-    <div class="left-column">
-      <div class="panel">
+    <!-- Workbench: Controls Left, Console + Collateral Right -->
+    <div class="workbench">
+      <section class="panel" aria-label="Design input and control">
         <div class="panel-header">
-          <span>Design Input & Control</span>
+          <span>Design input</span>
         </div>
         <div class="panel-body">
-          <div class="field-group">
-            <label class="field-label" for="preset-select">Architecture Presets</label>
+          <div class="field">
+            <label class="field-label" for="preset-select">Hardware preset</label>
             <select id="preset-select" onchange="loadPreset()">
-              <option value="">Select a hardware design template...</option>
-              <option value="counter" selected>4-bit Counter (Enable & Synchronous Reset)</option>
-              <option value="fifo">Synchronous FIFO (8-bit, 16 words depth)</option>
-              <option value="fsm">FSM Sequence Detector (1011 Moore)</option>
-              <option value="alu">8-bit ALU (8 operations + status flags)</option>
-              <option value="uart_tx">UART Transmitter (8-N-1 115200 baud)</option>
+              <option value="counter" selected>4-bit Counter (Enable &amp; Reset)</option>
+              <option value="fifo">Synchronous FIFO (8-bit, 16-deep)</option>
+              <option value="fsm">FSM Sequence Detector (1011)</option>
+              <option value="alu">8-bit ALU (8 ops + flags)</option>
+              <option value="uart_tx">UART Transmitter (8-N-1)</option>
               <option value="spi_master">SPI Master (Mode 0, 8-bit)</option>
             </select>
           </div>
 
-          <div class="field-group">
-            <label class="field-label" for="mode-select">Inference Speed Profile</label>
+          <div class="field">
+            <label class="field-label" for="mode-select">Inference profile</label>
             <select id="mode-select">
-              <option value="fast" selected>Turbo 1.5B (Fastest - Zero Model Swaps)</option>
-              <option value="balanced">Balanced (1.5B Plan/Review + 3B RTL/Verif)</option>
+              <option value="fast" selected>Turbo 1.5B (Fastest, zero model swaps)</option>
+              <option value="balanced">Balanced (1.5B plan + 3B RTL/Verif)</option>
             </select>
           </div>
 
-          <div class="field-group">
-            <label class="field-label" for="spec-text">Natural Language Specification</label>
-            <textarea id="spec-text" spellcheck="false" placeholder="Enter hardware specification..."></textarea>
+          <div class="field">
+            <label class="field-label" for="spec-text">Specification</label>
+            <textarea id="spec-text" spellcheck="false" autocomplete="off" placeholder="Describe module name, ports, widths, clocking, and behavior…"></textarea>
           </div>
 
-          <button class="btn" id="run-btn" onclick="startGeneration()">
-            Execute Generation & Verification
-          </button>
-          <button class="btn btn-secondary" onclick="openWaveforms()">
-            Launch GTKWave Waveforms
+          <button type="button" class="btn-primary" id="run-btn" onclick="startGeneration()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span>Execute pipeline</span>
           </button>
 
-          <div style="margin-top: 18px;">
-            <span class="field-label">Past Executions</span>
+          <button type="button" class="btn-secondary" onclick="openWaveforms()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Open waveforms in GTKWave</span>
+          </button>
+
+          <div class="inline-notice" id="action-notice" role="status" aria-live="polite"></div>
+
+          <div class="history-wrap">
+            <div class="section-head" style="margin-bottom: 8px;">
+              <span class="field-label" style="margin-bottom: 0;">Past executions</span>
+              <span class="section-meta" id="runs-count">0</span>
+            </div>
             <div class="history-list" id="runs-history">
-              <div style="padding: 10px; color: var(--text-muted); text-align: center;">Loading runs...</div>
+              <div style="padding: 12px; color: var(--text-muted); text-align: center; font-size: 12px;">Loading runs…</div>
             </div>
           </div>
         </div>
+      </section>
+
+      <div class="output-col">
+        <!-- Activity Console -->
+        <section class="panel" aria-label="Live agent activity">
+          <div class="panel-header">
+            <span>Agent activity</span>
+            <span class="section-meta" id="active-run-id">No active run</span>
+          </div>
+          <div class="console-body" id="terminal-body" aria-live="polite">
+            <div class="log-row">
+              <span class="log-time">[00:00:00]</span>
+              <span class="log-agent">[System]</span>
+              <span class="log-msg">Workbench ready. Select a preset or enter a specification to start.</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Collateral Tabs -->
+        <section class="panel" aria-label="Generated hardware artifacts">
+          <div class="tabs-bar" role="tablist">
+            <button type="button" class="tab-btn" role="tab" aria-selected="true" onclick="switchTab('rtl')">RTL (.v)</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('testbench')">Testbench (.v)</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('eda')">EDA logs</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('microarch')">Architecture</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('requirements')">Requirements</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('review')">Review</button>
+          </div>
+
+          <div class="tab-panel active" id="tab-rtl" role="tabpanel">
+            <div class="code-wrap">
+              <button type="button" class="code-action" onclick="copyCode('code-rtl', this)">Copy</button>
+              <pre id="code-rtl">// Synthesized Verilog RTL will appear here.</pre>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="tab-testbench" role="tabpanel">
+            <div class="code-wrap">
+              <button type="button" class="code-action" onclick="copyCode('code-tb', this)">Copy</button>
+              <pre id="code-tb">// Self-checking Verilog testbench will appear here.</pre>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="tab-eda" role="tabpanel">
+            <div class="code-wrap">
+              <button type="button" class="code-action" onclick="copyCode('code-eda', this)">Copy</button>
+              <pre id="code-eda">// Verilator lint, Icarus compile/sim, and Yosys synthesis logs will appear here.</pre>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="tab-microarch" role="tabpanel">
+            <div class="code-wrap">
+              <button type="button" class="code-action" onclick="copyCode('code-arch', this)">Copy</button>
+              <pre id="code-arch">// Microarchitecture plan JSON will appear here.</pre>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="tab-requirements" role="tabpanel">
+            <div class="code-wrap">
+              <button type="button" class="code-action" onclick="copyCode('code-reqs', this)">Copy</button>
+              <pre id="code-reqs">// Extracted port &amp; clocking requirements JSON will appear here.</pre>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="tab-review" role="tabpanel">
+            <div class="code-wrap">
+              <button type="button" class="code-action" onclick="copyCode('code-review', this)">Copy</button>
+              <pre id="code-review">// Verification review matrix will appear here.</pre>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
-
-    <!-- Output Column -->
-    <div class="right-column">
-
-      <!-- Live Activity Stream Console -->
-      <div class="terminal-panel">
-        <div class="terminal-header">
-          <div class="terminal-indicator">
-            <span class="dot live" id="terminal-dot"></span>
-            <span>LIVE AGENT ACTIVITY FEED</span>
-          </div>
-          <span id="active-run-id">NO ACTIVE RUN</span>
-        </div>
-        <div class="terminal-body" id="terminal-body">
-          <div class="log-line">
-            <span class="log-time">[00:00:00]</span>
-            <span class="log-agent">[System]</span>
-            <span class="log-msg">Platform ready. Select a template or enter a specification to execute.</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Collateral Viewer Tabs -->
-      <div class="panel">
-        <div class="tabs-header">
-          <button class="tab-btn active" onclick="switchTab('rtl')">Synthesized RTL (.v)</button>
-          <button class="tab-btn" onclick="switchTab('testbench')">Verification Testbench (.v)</button>
-          <button class="tab-btn" onclick="switchTab('eda')">EDA Tool Reports</button>
-          <button class="tab-btn" onclick="switchTab('microarch')">Microarchitecture Plan</button>
-          <button class="tab-btn" onclick="switchTab('requirements')">Requirements JSON</button>
-          <button class="tab-btn" onclick="switchTab('review')">Quality Review Matrix</button>
-        </div>
-
-        <div class="tab-content active" id="tab-rtl">
-          <div class="code-container">
-            <div class="code-toolbar">
-              <button class="tool-btn" onclick="copyCode('code-rtl', this)">Copy Verilog</button>
-            </div>
-            <pre id="code-rtl">// Verilog RTL module will be displayed here as RTL Coder generates it.</pre>
-          </div>
-        </div>
-
-        <div class="tab-content" id="tab-testbench">
-          <div class="code-container">
-            <div class="code-toolbar">
-              <button class="tool-btn" onclick="copyCode('code-tb', this)">Copy Testbench</button>
-            </div>
-            <pre id="code-tb">// Self-checking testbench will appear here when Verification Engineer completes.</pre>
-          </div>
-        </div>
-
-        <div class="tab-content" id="tab-eda">
-          <div class="code-container">
-            <pre id="code-eda">// EDA execution reports (Icarus simulation, Verilator lint, Yosys synthesis stats) will stream here.</pre>
-          </div>
-        </div>
-
-        <div class="tab-content" id="tab-microarch">
-          <div class="code-container">
-            <pre id="code-arch">// Microarchitectural JSON specification formulated by Architect Agent.</pre>
-          </div>
-        </div>
-
-        <div class="tab-content" id="tab-requirements">
-          <div class="code-container">
-            <pre id="code-reqs">// Extracted ports, clock domains, and control parameters from Specification Analyst.</pre>
-          </div>
-        </div>
-
-        <div class="tab-content" id="tab-review">
-          <div class="code-container">
-            <pre id="code-review">// Reviewer analysis report and verification verdict.</pre>
-          </div>
-        </div>
-      </div>
-
-    </div>
-
-  </div>
+  </main>
 
   <script>
     let PRESETS = {
@@ -778,6 +932,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     let activeRunId = null;
     let pollInterval = null;
     let currentArtifacts = {};
+
+    function setNotice(msg, kind = '') {
+      const el = document.getElementById('action-notice');
+      el.innerText = msg;
+      el.className = 'inline-notice' + (kind ? ' ' + kind : '');
+    }
 
     function loadPreset() {
       const val = document.getElementById('preset-select').value;
@@ -790,9 +950,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const tabs = ['rtl', 'testbench', 'eda', 'microarch', 'requirements', 'review'];
       tabs.forEach(t => {
         const btn = document.querySelector(`[onclick="switchTab('${t}')"]`);
-        const content = document.getElementById(`tab-${t}`);
-        if (btn) btn.classList.toggle('active', t === name);
-        if (content) content.classList.toggle('active', t === name);
+        const panel = document.getElementById(`tab-${t}`);
+        if (btn) btn.setAttribute('aria-selected', t === name ? 'true' : 'false');
+        if (panel) panel.classList.toggle('active', t === name);
       });
     }
 
@@ -802,7 +962,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       if (btnEl) {
         const orig = btnEl.innerText;
         btnEl.innerText = 'Copied';
-        setTimeout(() => { btnEl.innerText = orig; }, 1500);
+        setTimeout(() => { btnEl.innerText = orig; }, 1400);
       }
     }
 
@@ -819,12 +979,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         if (statusRes.ok) {
           const st = await statusRes.json();
           const ollamaBadge = document.getElementById('ollama-badge');
-          ollamaBadge.innerText = st.ollama_online ? 'OLLAMA: ONLINE' : 'OLLAMA: OFFLINE';
-          ollamaBadge.className = st.ollama_online ? 'tag online' : 'tag';
-          if (st.primary_model) document.getElementById('primary-model-badge').innerText = `PRIMARY: ${st.primary_model}`;
-          if (st.fast_model) document.getElementById('fast-model-badge').innerText = `FAST: ${st.fast_model}`;
+          ollamaBadge.innerText = st.ollama_online ? 'Ollama: Online' : 'Ollama: Offline';
+          ollamaBadge.className = st.ollama_online ? 'env-pill online' : 'env-pill';
+          if (st.primary_model) document.getElementById('primary-model-badge').innerText = `Primary: ${st.primary_model}`;
+          if (st.fast_model) document.getElementById('fast-model-badge').innerText = `Fast: ${st.fast_model}`;
           const wslBadge = document.getElementById('wsl-badge');
-          wslBadge.innerText = st.wsl_ready ? 'WSL2 EDA: ACTIVE' : 'WSL2 EDA: OFFLINE';
+          wslBadge.innerText = st.wsl_ready ? 'WSL2 EDA: Active' : 'WSL2 EDA: Offline';
         }
       } catch (e) {
         console.error('System init error:', e);
@@ -837,20 +997,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       try {
         const res = await fetch('/api/runs');
         const runs = await res.json();
+        document.getElementById('runs-count').innerText = String(runs ? runs.length : 0);
         const container = document.getElementById('runs-history');
         if (!runs || runs.length === 0) {
-          container.innerHTML = '<div style="padding: 10px; color: var(--text-muted); text-align: center;">No prior runs</div>';
+          container.innerHTML = '<div style="padding: 12px; color: var(--text-muted); text-align: center; font-size: 12px;">No prior runs</div>';
           return;
         }
 
-        container.innerHTML = runs.map(r => `
-          <div class="history-item ${r.run_id === activeRunId ? 'active' : ''}" onclick="selectRun('${r.run_id}')">
-            <span>${r.run_id}</span>
-            <span style="color: ${r.status === 'PASS' ? 'var(--success)' : (r.status === 'RUNNING' ? 'var(--accent)' : 'var(--text-muted)')}; font-weight: 600;">
-              ${r.status}
-            </span>
-          </div>
-        `).join('');
+        container.innerHTML = runs.map(r => {
+          const st = (r.status || 'UNKNOWN').toUpperCase();
+          const cls = st === 'PASS' || st === 'SUCCESS' ? 'pass' : (st === 'RUNNING' ? 'running' : 'fail');
+          return `
+            <button type="button" class="history-item ${r.run_id === activeRunId ? 'active' : ''}" onclick="selectRun('${r.run_id}')">
+              <span>${r.run_id}</span>
+              <span class="history-status ${cls}">${st}</span>
+            </button>
+          `;
+        }).join('');
       } catch (e) {
         console.error('Failed to fetch runs:', e);
       }
@@ -863,21 +1026,28 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       if (pollInterval) clearInterval(pollInterval);
       pollLiveStatus(runId);
       pollInterval = setInterval(() => pollLiveStatus(runId), 800);
+      fetchRuns();
     }
 
     async function startGeneration() {
       const spec = document.getElementById('spec-text').value.trim();
-      if (!spec) return alert('Enter a specification or select a preset.');
+      if (!spec) {
+        setNotice('Enter a specification or select a preset before executing.', 'error');
+        return;
+      }
 
+      setNotice('');
       const btn = document.getElementById('run-btn');
       btn.disabled = true;
-      btn.innerText = 'Initializing Agents...';
+      btn.querySelector('span').innerText = 'Executing…';
 
-      // Reset UI pipeline state
+      const mode = document.getElementById('mode-select').value || 'fast';
+      document.getElementById('badge-rtl').innerText = mode === 'fast' ? '1.5B' : '3B';
+      document.getElementById('badge-verif').innerText = mode === 'fast' ? '1.5B' : '3B';
+
       resetPipelineVisuals();
 
       try {
-        const mode = document.getElementById('mode-select').value || 'fast';
         const res = await fetch('/api/runs', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -889,14 +1059,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           document.getElementById('active-run-id').innerText = result.run_id;
           await fetchRuns();
 
-          // Start rapid polling
           if (pollInterval) clearInterval(pollInterval);
+          pollLiveStatus(result.run_id);
           pollInterval = setInterval(() => pollLiveStatus(result.run_id), 600);
         }
-      } catch(e) {
-        alert('Pipeline execution error: ' + e);
+      } catch (e) {
+        setNotice('Pipeline error: ' + e, 'error');
         btn.disabled = false;
-        btn.innerText = 'Execute Generation & Verification';
+        btn.querySelector('span').innerText = 'Execute pipeline';
       }
     }
 
@@ -905,24 +1075,21 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       stages.forEach(s => {
         const card = document.getElementById(`card-${s}`);
         const status = document.getElementById(`status-${s}`);
-        if (card) {
-          card.className = 'node-card';
-        }
-        if (status) {
-          status.innerText = 'STANDBY';
-        }
+        if (card) card.className = 'stage-card';
+        if (status) status.innerText = 'Standby';
       });
       currentArtifacts = {};
-      document.getElementById('code-rtl').innerText = '// Verilog RTL module will be displayed here as RTL Coder generates it.';
-      document.getElementById('code-tb').innerText = '// Self-checking testbench will appear here when Verification Engineer completes.';
-      document.getElementById('code-eda').innerText = '// EDA execution reports (Icarus simulation, Verilator lint, Yosys synthesis stats) will stream here.';
-      document.getElementById('code-arch').innerText = '// Microarchitectural JSON specification formulated by Architect Agent.';
-      document.getElementById('code-reqs').innerText = '// Extracted ports, clock domains, and control parameters from Specification Analyst.';
-      document.getElementById('code-review').innerText = '// Reviewer analysis report and verification verdict.';
+      document.getElementById('code-rtl').innerText = '// Synthesized Verilog RTL will appear here.';
+      document.getElementById('code-tb').innerText = '// Self-checking Verilog testbench will appear here.';
+      document.getElementById('code-eda').innerText = '// Verilator lint, Icarus compile/sim, and Yosys synthesis logs will appear here.';
+      document.getElementById('code-arch').innerText = '// Microarchitecture plan JSON will appear here.';
+      document.getElementById('code-reqs').innerText = '// Extracted port & clocking requirements JSON will appear here.';
+      document.getElementById('code-review').innerText = '// Verification review matrix will appear here.';
       document.getElementById('progress-bar').style.width = '5%';
       document.getElementById('progress-percent').innerText = '5%';
       document.getElementById('terminal-body').innerHTML = '';
-      document.getElementById('run-state-badge').innerText = 'PIPELINE: STARTING';
+      document.getElementById('run-state-badge').innerText = 'Starting…';
+      document.getElementById('spotlight-dot').className = 'status-dot running';
     }
 
     async function pollLiveStatus(runId) {
@@ -931,15 +1098,21 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         if (!res.ok) return;
         const data = await res.json();
 
-        // 1. Update Progress Bar & Spotlight
         const pct = data.progress_percent || 10;
         document.getElementById('progress-bar').style.width = `${pct}%`;
         document.getElementById('progress-percent').innerText = `${pct}%`;
-        document.getElementById('spotlight-agent').innerText = data.active_agent || 'PIPELINE';
-        document.getElementById('spotlight-desc').innerText = data.agent_role_desc || 'In progress...';
-        document.getElementById('run-state-badge').innerText = `PIPELINE: ${data.status || 'RUNNING'}`;
+        document.getElementById('spotlight-agent').innerText = data.active_agent || 'Pipeline';
+        document.getElementById('spotlight-desc').innerText = data.agent_role_desc || 'Running…';
 
-        // 2. Update Stage Cards
+        const iterText = data.iteration > 0 ? ` · Iter ${data.iteration}` : '';
+        document.getElementById('run-state-badge').innerText = `${data.status || 'RUNNING'}${iterText}`;
+
+        const dot = document.getElementById('spotlight-dot');
+        if (data.status === 'SUCCESS') dot.className = 'status-dot success';
+        else if (data.status === 'FAILED' || data.status === 'HUMAN_ESCALATION') dot.className = 'status-dot failed';
+        else if (data.status === 'COMPLETED') dot.className = 'status-dot';
+        else dot.className = 'status-dot running';
+
         if (data.stages) {
           Object.keys(data.stages).forEach(s => {
             const stage = data.stages[s];
@@ -948,20 +1121,19 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             const detailEl = document.getElementById(`detail-${s}`);
 
             if (card && stage) {
-              card.className = 'node-card';
+              card.className = 'stage-card';
               if (stage.status === 'RUNNING') {
                 card.classList.add('running');
-                statusEl.innerText = 'WORKING';
+                statusEl.innerText = 'Working…';
               } else if (stage.status === 'DONE') {
                 card.classList.add('done');
-                statusEl.innerText = 'COMPLETE';
+                statusEl.innerText = 'Complete';
               } else if (stage.status === 'FAILED') {
                 card.classList.add('failed');
-                statusEl.innerText = 'REPAIR';
+                statusEl.innerText = 'Repair';
               } else {
-                statusEl.innerText = 'STANDBY';
+                statusEl.innerText = 'Standby';
               }
-
               if (stage.detail && detailEl) {
                 detailEl.innerText = stage.detail;
               }
@@ -969,11 +1141,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           });
         }
 
-        // 3. Update Activity Feed Terminal
         if (data.logs && Array.isArray(data.logs)) {
           const body = document.getElementById('terminal-body');
           body.innerHTML = data.logs.map(l => `
-            <div class="log-line">
+            <div class="log-row">
               <span class="log-time">[${l.time}]</span>
               <span class="log-agent">[${l.agent}]</span>
               <span class="log-msg">${escapeHtml(l.message)}</span>
@@ -982,7 +1153,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           body.scrollTop = body.scrollHeight;
         }
 
-        // 4. Update Collateral Tabs
         if (data.artifacts) {
           const art = data.artifacts;
           if (art.rtl && art.rtl !== currentArtifacts.rtl) {
@@ -1008,14 +1178,13 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           }
         }
 
-        // 5. Completion check
         const isTerminal = (data.status === 'SUCCESS' || data.status === 'COMPLETED' || data.status === 'HUMAN_ESCALATION' || data.status === 'FAILED');
         if (isTerminal) {
           clearInterval(pollInterval);
           pollInterval = null;
           const btn = document.getElementById('run-btn');
           btn.disabled = false;
-          btn.innerText = 'Execute Generation & Verification';
+          btn.querySelector('span').innerText = 'Execute pipeline';
           await fetchRuns();
         }
       } catch (e) {
@@ -1029,17 +1198,20 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
 
     async function openWaveforms() {
-      if (!activeRunId) return alert('Select or run an execution first.');
+      if (!activeRunId) {
+        setNotice('Select or execute a run first to open waveforms.', 'error');
+        return;
+      }
       try {
         const res = await fetch(`/api/runs/${activeRunId}/wave`, {method: 'POST'});
         const data = await res.json();
         if (data.status === 'launched') {
-          alert('GTKWave waveform viewer launched in WSL2.');
+          setNotice('GTKWave launched in WSL2.', 'ok');
         } else {
-          alert('No .vcd waveform file found for this execution yet.');
+          setNotice('No .vcd waveform file found for this run yet.', 'error');
         }
-      } catch(e) {
-        alert('Unable to launch GTKWave viewer: ' + e);
+      } catch (e) {
+        setNotice('Unable to launch GTKWave: ' + e, 'error');
       }
     }
 
@@ -1303,7 +1475,6 @@ def trigger_run(payload: RunRequest) -> Dict[str, Any]:
     """Runs the multi-agent closed-loop flow asynchronously from the dashboard."""
     run_id = f"web_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
-    # Pre-create directory and initial live_status.json so immediate first poll succeeds
     run_dir = config.base_dir / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     initial_status = {
@@ -1317,11 +1488,11 @@ def trigger_run(payload: RunRequest) -> Dict[str, Any]:
         "stages": {
             "SPEC_ANALYSIS": {"name": "Spec Analyst", "status": "RUNNING", "detail": "Extracting ports & clocking with 1.5B", "badge": "1.5B"},
             "ARCHITECTURE_DESIGN": {"name": "Architect", "status": "WAITING", "detail": "Pending microarchitecture planning", "badge": "1.5B"},
-            "RTL_GENERATION": {"name": "RTL Coder", "status": "WAITING", "detail": "Pending Verilog synthesis", "badge": "3B"},
-            "VERIFICATION_GENERATION": {"name": "Verif Engineer", "status": "WAITING", "detail": "Pending testbench generation", "badge": "3B"},
-            "SCRIPT_ENGINEER": {"name": "Script Engineer", "status": "WAITING", "detail": "Pending EDA script generation", "badge": "1.5B"},
+            "RTL_GENERATION": {"name": "RTL Coder", "status": "WAITING", "detail": "Pending Verilog synthesis", "badge": "1.5B"},
+            "VERIFICATION_GENERATION": {"name": "Verif Engineer", "status": "WAITING", "detail": "Pending testbench generation", "badge": "1.5B"},
+            "SCRIPT_ENGINEER": {"name": "Script Engineer", "status": "WAITING", "detail": "Pending EDA script generation", "badge": "Auto"},
             "EDA_EXECUTION": {"name": "EDA Engine", "status": "WAITING", "detail": "Pending WSL2 execution", "badge": "WSL2"},
-            "REVIEW": {"name": "Reviewer", "status": "WAITING", "detail": "Pending verification review", "badge": "1.5B"},
+            "REVIEW": {"name": "Reviewer", "status": "WAITING", "detail": "Pending verification review", "badge": "Audit"},
             "REFLECTION": {"name": "Reflection", "status": "WAITING", "detail": "Pending diagnosis & repair", "badge": "1.5B"},
         },
         "logs": [
