@@ -29,13 +29,18 @@ class RTLCoderAgent(BaseAgent[MicroArchitecture, RTLArtefact]):
         """Automated post-generation sanitizer for common small-model Verilog literal anomalies.
 
         Fixes patterns like:
-        1. 8'b255 (binary literal with decimal digits) -> 8'd255.
-        2. Automatic reg/wire reconciler for output ports (assign targeting reg -> convert to wire).
+        1. Accidental markdown code fences inside JSON strings.
+        2. 8'b255 (binary literal with decimal digits) -> 8'd255.
+        3. Automatic reg/wire reconciler for output ports (assign targeting reg -> convert to wire).
+        4. Missing trailing newline (Verilator EOFNEWLINE).
         """
         import re
 
+        sanitized = re.sub(r"^\s*```(?:verilog|systemverilog|sv|v)?\s*\n?", "", code.strip(), flags=re.IGNORECASE)
+        sanitized = re.sub(r"\n?```\s*$", "", sanitized)
+
         # Fix decimal numbers wrongly prefixed with 'b (e.g. 8'b255 -> 8'd255)
-        sanitized = re.sub(r"(\d+)'b([2-9]\d*)", r"\1'd\2", code)
+        sanitized = re.sub(r"(\d+)'b([2-9]\d*)", r"\1'd\2", sanitized)
 
         # Remove self-assignments creating circular logic (e.g. assign x = x;)
         sanitized = re.sub(r"^\s*assign\s+([a-zA-Z_0-9]+)\s*=\s*\1\s*;\s*\n?", "", sanitized, flags=re.MULTILINE)
@@ -92,6 +97,8 @@ class RTLCoderAgent(BaseAgent[MicroArchitecture, RTLArtefact]):
             if sig not in assigned_wires:
                 sanitized = re.sub(rf"\boutput\s+wire\b(\s*(?:\[[^\]]+\]\s*)?{sig}\b)", r"output reg\1", sanitized)
 
+        if sanitized and not sanitized.endswith("\n"):
+            sanitized += "\n"
         return sanitized
 
     def execute(
@@ -101,13 +108,47 @@ class RTLCoderAgent(BaseAgent[MicroArchitecture, RTLArtefact]):
         context: Optional[Dict[str, Any]] = None,
         max_repair_attempts: int = 2,
     ) -> RTLArtefact:
-        artefact = super().execute(input_data, run_id=run_id, context=context, max_repair_attempts=max_repair_attempts)
-        artefact.rtl_code = self.sanitize_rtl(artefact.rtl_code)
-        return artefact
+        orig_model = self.model
+        orig_temp = self.temperature
+        repair_iter = (context or {}).get("repair_iteration", 0)
+        try:
+            if repair_iter >= 1:
+                from gateway.config import config as gw_cfg
+                if self.model and gw_cfg.primary_model and self.model != gw_cfg.primary_model:
+                    self.model = gw_cfg.primary_model
+                self.temperature = max(self.temperature, 0.25)
+            artefact = super().execute(input_data, run_id=run_id, context=context, max_repair_attempts=max_repair_attempts)
+            artefact.rtl_code = self.sanitize_rtl(artefact.rtl_code)
+            return artefact
+        finally:
+            self.model = orig_model
+            self.temperature = orig_temp
 
     def format_prompt(self, input_data: MicroArchitecture, context: Optional[Dict[str, Any]] = None) -> str:
+        repair_banner = ""
+        if context and (context.get("review") or context.get("correction")):
+            defect_lines = []
+            for d in (context.get("review", {}) or {}).get("defects", []):
+                loc = f"{d.get('file') or 'rtl'}:{d.get('line') or '?'}"
+                defect_lines.append(f"- [{loc}] {d.get('message', '')}")
+            corr_lines = (context.get("correction", {}) or {}).get("specific_corrections", []) or []
+            repair_banner = (
+                "CRITICAL REPAIR REQUIRED — YOUR PREVIOUS RTL FAILED EDA CHECKS.\n"
+                "Do NOT repeat the previous broken/stub RTL! Implement full, genuine functional logic fixing EVERY defect below:\n"
+                + ("\n".join(defect_lines) + "\n" if defect_lines else "")
+                + ("\n".join(f"- Directive: {c}" for c in corr_lines) + "\n" if corr_lines else "")
+                + "Important Verilator fixes: (a) Read and actively use EVERY input port in real datapath/control logic (never leave an input port like stretch_len/en/data_in unused -> UNUSEDSIGNAL error!). "
+                + "(b) Match exact bit widths on assignments and comparisons (avoid WIDTH/WIDTHEXPAND/WIDTHTRUNC).\n\n"
+            )
+
+        spec_snippet = ""
+        if context and context.get("spec_text"):
+            spec_snippet = f"Original Hardware Specification:\n{str(context['spec_text'])[:2200]}\n\n"
+
         prompt = (
-            f"Generate clean, synthesizable Verilog-2001 RTL.\n"
+            f"{repair_banner}"
+            f"{spec_snippet}"
+            f"Generate clean, complete, synthesizable Verilog-2001 RTL.\n"
             f"Plan:{json.dumps(input_data.model_dump(), separators=(',', ':'))}\n"
         )
 

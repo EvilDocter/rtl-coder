@@ -106,9 +106,19 @@ class ReviewerAgent(BaseAgent[Dict[str, Any], ReviewFinding]):
                 defects=[],
             )
 
-        # If failures exist, run LLM to generate rich review summary
+        # If failures exist, enrich summary with LLM while preserving objective tool flags & parsed defects
         try:
-            return super().execute(input_data, run_id=run_id, context=context, max_repair_attempts=max_repair_attempts)
+            llm_finding = super().execute(input_data, run_id=run_id, context=context, max_repair_attempts=max_repair_attempts)
+            merged_defects = defects if defects else llm_finding.defects
+            return ReviewFinding(
+                status="FAIL",
+                summary=llm_finding.summary or f"EDA flow detected {len(merged_defects)} defect(s) across stages.",
+                compilation_clean=compilation_clean,
+                simulation_clean=simulation_clean,
+                lint_clean=lint_clean,
+                synthesis_clean=synthesis_clean,
+                defects=merged_defects,
+            )
         except Exception:
             # Fallback to direct structured finding
             return ReviewFinding(

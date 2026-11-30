@@ -96,6 +96,8 @@ class VerificationEngineerAgent(BaseAgent[Requirements, VerificationPlan]):
             )
             sanitized = re.sub(r"(endmodule)", rf"{watchdog}\n\1", sanitized)
 
+        if sanitized and not sanitized.endswith("\n"):
+            sanitized += "\n"
         return sanitized
 
     def execute(
@@ -163,7 +165,26 @@ class VerificationEngineerAgent(BaseAgent[Requirements, VerificationPlan]):
             "coverage_points": ["reset", "normal_stimulus", "corner_cases"],
         }
 
+        repair_banner = ""
+        if context and (context.get("review") or context.get("correction")):
+            defect_lines = [
+                f"- {d.get('message', '')}"
+                for d in (context.get("review", {}) or {}).get("defects", [])
+            ]
+            corr_lines = (context.get("correction", {}) or {}).get("specific_corrections", []) or []
+            repair_banner = (
+                "CRITICAL TESTBENCH REPAIR REQUIRED — FIX THESE FAILURES:\n"
+                + ("\n".join(defect_lines) + "\n" if defect_lines else "")
+                + ("\n".join(f"- {c}" for c in corr_lines) + "\n\n" if corr_lines else "\n")
+            )
+
+        spec_snippet = ""
+        if context and context.get("spec_text"):
+            spec_snippet = f"Spec:\n{str(context['spec_text'])[:1800]}\n\n"
+
         prompt = (
+            f"{repair_banner}"
+            f"{spec_snippet}"
             f"Write a concise, self-checking Verilog testbench for '{input_data.module_name}'.\n"
             f"Reqs:{json.dumps(input_data.model_dump(), separators=(',', ':'))}\n"
         )

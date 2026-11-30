@@ -55,6 +55,9 @@ class PipelineContext(BaseModel):
     review: Optional[ReviewFinding] = None
     correction: Optional[CorrectionTask] = None
     history: List[Dict[str, Any]] = Field(default_factory=list)
+    checkpoints: List[Dict[str, Any]] = Field(default_factory=list)
+    stage_retries: Dict[str, int] = Field(default_factory=dict)
+    last_defect_sig: Optional[str] = None
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -117,14 +120,14 @@ class Orchestrator:
                 "iteration": ctx.iteration,
                 "progress_percent": 10,
                 "stages": {
-                    "SPEC_ANALYSIS": {"name": "Spec Analyst", "status": "WAITING", "detail": "Extract ports, parameters & timing", "badge": "1.5B"},
-                    "ARCHITECTURE_DESIGN": {"name": "Architect", "status": "WAITING", "detail": "Design datapath, registers & FSM", "badge": "1.5B"},
+                    "SPEC_ANALYSIS": {"name": "Spec Analyst", "status": "WAITING", "detail": "Extract ports, parameters & timing", "badge": "3B"},
+                    "ARCHITECTURE_DESIGN": {"name": "Architect", "status": "WAITING", "detail": "Design datapath, registers & FSM", "badge": "3B"},
                     "RTL_GENERATION": {"name": "RTL Coder", "status": "WAITING", "detail": "Synthesize synthesizable Verilog", "badge": "3B"},
                     "VERIFICATION_GENERATION": {"name": "Verif Engineer", "status": "WAITING", "detail": "Author self-checking testbench", "badge": "3B"},
-                    "SCRIPT_ENGINEER": {"name": "Script Engineer", "status": "WAITING", "detail": "Generate Yosys/Makefile scripts", "badge": "1.5B"},
+                    "SCRIPT_ENGINEER": {"name": "Script Engineer", "status": "WAITING", "detail": "Generate Yosys/Makefile scripts", "badge": "3B"},
                     "EDA_EXECUTION": {"name": "EDA Engine", "status": "WAITING", "detail": "Run lint, sim & synth in WSL2", "badge": "WSL2"},
-                    "REVIEW": {"name": "Reviewer", "status": "WAITING", "detail": "Audit simulation, lint & coverage", "badge": "1.5B"},
-                    "REFLECTION": {"name": "Reflection", "status": "WAITING", "detail": "Diagnose failure & plan repair", "badge": "1.5B"},
+                    "REVIEW": {"name": "Reviewer", "status": "WAITING", "detail": "Audit simulation, lint & coverage", "badge": "3B"},
+                    "REFLECTION": {"name": "Reflection", "status": "WAITING", "detail": "Diagnose failure & plan repair", "badge": "3B"},
                 },
                 "logs": [],
                 "artifacts": {
@@ -236,8 +239,64 @@ class Orchestrator:
         except Exception:
             pass
 
+    def _save_checkpoint(self, ctx: PipelineContext, state_label: str):
+        """Captures a rollback snapshot before mutable agent execution."""
+        ctx.checkpoints.append({
+            "state": state_label,
+            "requirements": ctx.requirements.model_copy(deep=True) if ctx.requirements else None,
+            "architecture": ctx.architecture.model_copy(deep=True) if ctx.architecture else None,
+            "rtl": ctx.rtl.model_copy(deep=True) if ctx.rtl else None,
+            "verification": ctx.verification.model_copy(deep=True) if ctx.verification else None,
+        })
+        if len(ctx.checkpoints) > 10:
+            ctx.checkpoints.pop(0)
+
+    def _rollback_checkpoint(self, ctx: PipelineContext, target_stage: PipelineState) -> bool:
+        """Restores the most recent snapshot and steps back to an earlier stage if needed."""
+        if ctx.checkpoints:
+            snap = ctx.checkpoints.pop()
+            ctx.requirements = snap.get("requirements")
+            ctx.architecture = snap.get("architecture")
+            ctx.rtl = snap.get("rtl")
+            ctx.verification = snap.get("verification")
+        ctx.current_state = target_stage
+        return True
+
     def step(self, ctx: PipelineContext) -> PipelineState:
-        """Executes a single state transition."""
+        """Executes a single state transition with automatic rollback & recovery on agent failure."""
+        state = ctx.current_state
+        try:
+            return self._step_inner(ctx)
+        except RuntimeError:
+            raise
+        except Exception as err:
+            stage_name = state.value
+            retries = ctx.stage_retries.get(stage_name, 0) + 1
+            ctx.stage_retries[stage_name] = retries
+            fallback_map = {
+                PipelineState.ARCHITECTURE_DESIGN: PipelineState.SPEC_ANALYSIS,
+                PipelineState.RTL_GENERATION: PipelineState.ARCHITECTURE_DESIGN if retries >= 2 else PipelineState.RTL_GENERATION,
+                PipelineState.VERIFICATION_GENERATION: PipelineState.RTL_GENERATION if retries >= 2 else PipelineState.VERIFICATION_GENERATION,
+                PipelineState.EDA_EXECUTION: PipelineState.RTL_GENERATION,
+                PipelineState.REVIEW: PipelineState.EDA_EXECUTION,
+                PipelineState.REFLECTION: PipelineState.RTL_GENERATION,
+            }
+            if retries <= 3 and state in fallback_map:
+                rollback_to = fallback_map[state]
+                self._rollback_checkpoint(ctx, rollback_to)
+                self._update_live_status(
+                    ctx=ctx,
+                    stage_key=rollback_to.value,
+                    stage_status="RUNNING",
+                    agent_name="Orchestrator",
+                    task_desc=f"Recovered from {stage_name} error; rolled back to {rollback_to.value} (attempt {retries}/3)",
+                    log_message=f"Agent exception in {stage_name}: {err}. Rolled back to {rollback_to.value} for automatic recovery.",
+                )
+                return ctx.current_state
+            raise
+
+    def _step_inner(self, ctx: PipelineContext) -> PipelineState:
+        """Inner state transition handler."""
         state = ctx.current_state
 
         if state == PipelineState.IDLE:
@@ -251,7 +310,7 @@ class Orchestrator:
                 stage_key="SPEC_ANALYSIS",
                 stage_status="RUNNING",
                 agent_name="Specification Analyst",
-                task_desc="Parsing requirements and synthesizing interface specifications with 1.5B model",
+                task_desc="Parsing requirements and synthesizing interface specifications with 3B model",
                 log_message=f"Pipeline initialized for specification: '{ctx.spec_text[:60]}...'",
             )
             return ctx.current_state
@@ -269,6 +328,7 @@ class Orchestrator:
                 log_message="Specification Analyst parsing requirements schema...",
             )
 
+            self._save_checkpoint(ctx, state.value)
             ctx.requirements = self.spec_agent.execute(ctx.spec_text, run_id=ctx.run_id)
             with open(ctx.run_paths.requirements_file, "w", encoding="utf-8") as f:
                 f.write(ctx.requirements.model_dump_json(indent=2))
@@ -300,7 +360,16 @@ class Orchestrator:
                 log_message="Architect formulating register transfer microarchitecture...",
             )
 
-            ctx.architecture = self.arch_agent.execute(ctx.requirements, run_id=ctx.run_id)
+            self._save_checkpoint(ctx, state.value)
+            arch_sig = inspect.signature(self.arch_agent.execute)
+            if "context" in arch_sig.parameters and (ctx.correction or ctx.review):
+                arch_ctx = {
+                    "correction": ctx.correction.model_dump() if ctx.correction else None,
+                    "review": ctx.review.model_dump() if ctx.review else None,
+                }
+                ctx.architecture = self.arch_agent.execute(ctx.requirements, run_id=ctx.run_id, context=arch_ctx)
+            else:
+                ctx.architecture = self.arch_agent.execute(ctx.requirements, run_id=ctx.run_id)
             with open(ctx.run_paths.architecture_file, "w", encoding="utf-8") as f:
                 f.write(ctx.architecture.model_dump_json(indent=2))
 
@@ -332,7 +401,11 @@ class Orchestrator:
                 log_message="RTL Coder generating synthesizable Verilog implementation...",
             )
 
-            context: Dict[str, Any] = {}
+            self._save_checkpoint(ctx, state.value)
+            context: Dict[str, Any] = {
+                "spec_text": ctx.spec_text,
+                "repair_iteration": ctx.iteration,
+            }
             if ctx.requirements:
                 context["requirements"] = ctx.requirements.model_dump()
             if ctx.rtl and ctx.rtl.rtl_code:
@@ -378,8 +451,12 @@ class Orchestrator:
                 log_message="Verification Engineer synthesizing directed & randomized test vectors...",
             )
 
+            self._save_checkpoint(ctx, state.value)
             # Verification Engineer sees requirements, not the RTL code implementation!
-            verif_context: Dict[str, Any] = {}
+            verif_context: Dict[str, Any] = {
+                "spec_text": ctx.spec_text,
+                "repair_iteration": ctx.iteration,
+            }
             if ctx.verification and ctx.verification.testbench_code:
                 verif_context["previous_testbench_code"] = ctx.verification.testbench_code
             if ctx.correction:
@@ -388,7 +465,7 @@ class Orchestrator:
                 verif_context["review"] = ctx.review.model_dump()
 
             sig = inspect.signature(self.verif_agent.execute)
-            if "context" in sig.parameters and verif_context:
+            if "context" in sig.parameters and (ctx.iteration > 0 or ctx.correction or ctx.review):
                 ctx.verification = self.verif_agent.execute(ctx.requirements, run_id=ctx.run_id, context=verif_context)
             else:
                 ctx.verification = self.verif_agent.execute(ctx.requirements, run_id=ctx.run_id)
@@ -492,7 +569,7 @@ class Orchestrator:
                 stage_key="REVIEW",
                 stage_status="RUNNING",
                 agent_name="Reviewer",
-                task_desc="Auditing simulation logs, lint diagnostics, and waveform dumps with 1.5B model",
+                task_desc="Auditing simulation logs, lint diagnostics, and waveform dumps with 3B model",
                 log_message="Reviewer analyzing EDA reports against hardware requirements...",
             )
 
@@ -592,6 +669,18 @@ class Orchestrator:
                 return ctx.current_state
 
             target = ctx.correction.target_agent if ctx.correction else "rtl_coder"
+            defect_sig = (ctx.review.summary if ctx.review else "") + "|" + "|".join(
+                d.message for d in (ctx.review.defects if ctx.review else [])
+            )
+            if defect_sig and defect_sig == ctx.last_defect_sig and target == "rtl_coder" and ctx.iteration == 2:
+                # Break repeated RTL Coder loops by rolling back to Architect to revise microarchitecture
+                target = "architect"
+                if ctx.correction:
+                    ctx.correction.specific_corrections.append(
+                        "RTL Coder repeated the same defect twice; revise architecture/registers so every input port drives datapath/control logic."
+                    )
+            ctx.last_defect_sig = defect_sig
+
             stage_map = {
                 "rtl_coder": "RTL_GENERATION",
                 "verification_engineer": "VERIFICATION_GENERATION",
@@ -609,12 +698,18 @@ class Orchestrator:
             else:
                 ctx.current_state = PipelineState.RTL_GENERATION
 
-            # Reset downstream stages in live_status.json so UI visually loops back
+            # Reset target and downstream stages in live_status.json so UI visually rolls back
+            reset_keys = ["EDA_EXECUTION", "REVIEW", "REFLECTION"]
+            if target_stage_key == "ARCHITECTURE_DESIGN":
+                reset_keys = ["RTL_GENERATION", "VERIFICATION_GENERATION", "SCRIPT_ENGINEER"] + reset_keys
+            elif target_stage_key == "RTL_GENERATION":
+                reset_keys = ["VERIFICATION_GENERATION", "SCRIPT_ENGINEER"] + reset_keys
+
             status_file = ctx.run_paths.run_dir / "live_status.json"
             if status_file.exists():
                 try:
                     sdata = json.loads(status_file.read_text(encoding="utf-8"))
-                    for k in ("EDA_EXECUTION", "REVIEW", "REFLECTION"):
+                    for k in reset_keys:
                         if k in sdata.get("stages", {}):
                             sdata["stages"][k]["status"] = "WAITING"
                     status_file.write_text(json.dumps(sdata, indent=2), encoding="utf-8")

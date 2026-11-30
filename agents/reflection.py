@@ -25,6 +25,59 @@ class ReflectionAgent(BaseAgent[Dict[str, Any], CorrectionTask]):
             temperature=temperature,
         )
 
+    def execute(
+        self,
+        input_data: Dict[str, Any],
+        run_id: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None,
+        max_repair_attempts: int = 2,
+    ) -> CorrectionTask:
+        """Analyzes EDA failures with deterministic fault routing & safe fallback."""
+        review = input_data.get("review", {}) if isinstance(input_data, dict) else {}
+        lint_clean = review.get("lint_clean", True)
+        comp_clean = review.get("compilation_clean", True)
+        synth_clean = review.get("synthesis_clean", True)
+        sim_clean = review.get("simulation_clean", True)
+        defects = review.get("defects", []) or []
+        defect_msgs = [
+            f"{d.get('file') or 'module'}:{d.get('line') or '?'} - {d.get('message', '')}"
+            for d in defects
+        ]
+
+        try:
+            task = super().execute(
+                input_data,
+                run_id=run_id,
+                context=context,
+                max_repair_attempts=max_repair_attempts,
+            )
+            # Enforce deterministic routing when lint/compile/synth clearly failed
+            if not lint_clean or not comp_clean or not synth_clean:
+                task.target_agent = "rtl_coder"
+                task.fault_classification = FaultClassification.RTL_BUG
+                if not task.specific_corrections and defect_msgs:
+                    task.specific_corrections = defect_msgs
+            elif not sim_clean and task.target_agent not in ("rtl_coder", "verification_engineer"):
+                task.target_agent = "rtl_coder"
+            return task
+        except Exception:
+            if not lint_clean or not comp_clean or not synth_clean:
+                target = "rtl_coder"
+                fault = FaultClassification.RTL_BUG
+                cause = "Lint, compilation, or synthesis defect detected in RTL."
+            else:
+                target = "verification_engineer" if any("tb_" in (d.get("file") or "") or "$fatal" in (d.get("message") or "") for d in defects) else "rtl_coder"
+                fault = FaultClassification.VERIFICATION_BUG if target == "verification_engineer" else FaultClassification.RTL_BUG
+                cause = "Simulation assertion or timing mismatch detected during verification."
+            return CorrectionTask(
+                root_cause_analysis=cause,
+                target_agent=target,
+                fault_classification=fault,
+                specific_corrections=defect_msgs or [review.get("summary", "Fix failing EDA check")],
+                requires_human_escalation=False,
+                escalation_reason=None,
+            )
+
     def format_prompt(self, input_data: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> str:
         example_task = {
             "root_cause_analysis": "Summary of failure root cause from EDA diagnostics",
