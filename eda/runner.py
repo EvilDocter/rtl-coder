@@ -17,9 +17,9 @@ class WSLCommandRunner:
 
     @staticmethod
     def to_wsl_path(path: Path) -> str:
-        """Converts Windows paths (e.g. C:\\dir\\file) to WSL mount paths (/mnt/c/dir/file)."""
+        """Converts Windows paths (e.g. C:\\dir\\file) to WSL mount paths (/mnt/c/dir/file), or returns native POSIX path on Linux."""
         resolved = str(path.resolve()).replace("\\", "/")
-        if len(resolved) >= 2 and resolved[1] == ":":
+        if os.name == "nt" and len(resolved) >= 2 and resolved[1] == ":":
             drive = resolved[0].lower()
             return f"/mnt/{drive}{resolved[2:]}"
         return resolved
@@ -31,15 +31,18 @@ class WSLCommandRunner:
         timeout_seconds: float = 60.0,
         log_file: Optional[Path] = None,
     ) -> Tuple[int, str, str, float]:
-        """Executes a command inside WSL.
+        """Executes a command inside WSL on Windows, or natively on Linux.
 
         Returns: (exit_code, stdout, stderr, runtime_ms)
         """
-        wsl_args = [self.wsl_bin]
-        if self.distro:
-            wsl_args.extend(["-d", self.distro])
-        wsl_args.append("--exec")
-        wsl_args.extend(command)
+        if os.name == "nt":
+            exec_args = [self.wsl_bin]
+            if self.distro:
+                exec_args.extend(["-d", self.distro])
+            exec_args.append("--exec")
+            exec_args.extend(command)
+        else:
+            exec_args = list(command)
 
         start_time = time.perf_counter()
         exit_code = -1
@@ -50,7 +53,7 @@ class WSLCommandRunner:
             # If cwd is specified, change directory first in WSL if running directly
             workdir = str(cwd) if cwd else None
             proc = subprocess.run(
-                wsl_args,
+                exec_args,
                 cwd=workdir,
                 capture_output=True,
                 text=True,

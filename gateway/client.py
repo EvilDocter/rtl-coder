@@ -66,6 +66,41 @@ class OllamaClient:
             except Exception:
                 pass
 
+        # 4. Auto-repair truncated JSON or raw unescaped newlines inside strings
+        start = cleaned.find("{")
+        if start != -1:
+            frag = cleaned[start:]
+            # Attempt strict=False parse first (tolerates unescaped control chars)
+            try:
+                return True, json.loads(frag, strict=False)
+            except Exception:
+                pass
+            # Close open quote / brackets / braces if truncated near end
+            in_str = False
+            esc = False
+            stack = []
+            for ch in frag:
+                if esc:
+                    esc = False
+                    continue
+                if ch == "\\":
+                    esc = True
+                    continue
+                if ch == '"':
+                    in_str = not in_str
+                elif not in_str:
+                    if ch in "{[":
+                        stack.append("}" if ch == "{" else "]")
+                    elif ch in "}]" and stack and stack[-1] == ch:
+                        stack.pop()
+            repaired = frag + ('"' if in_str else "")
+            repaired = re.sub(r",\s*$", "", repaired)
+            repaired += "".join(reversed(stack))
+            try:
+                return True, json.loads(repaired, strict=False)
+            except Exception:
+                pass
+
         return False, cleaned
 
     def generate(self, request: GenerateRequest) -> GenerateResponse:
@@ -91,11 +126,12 @@ class OllamaClient:
                         {"role": "user", "content": current_prompt},
                     ],
                     "stream": False,
-                    "keep_alive": "10m",
+                    "keep_alive": "15m",
                     "options": {
                         "temperature": request.temperature,
-                        "num_ctx": 2048,
-                        "num_predict": 800,
+                        "num_ctx": 4096,
+                        "num_predict": 1000,
+                        "repeat_penalty": 1.15,
                     },
                 }
 

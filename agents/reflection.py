@@ -44,6 +44,17 @@ class ReflectionAgent(BaseAgent[Dict[str, Any], CorrectionTask]):
             for d in defects
         ]
 
+        # Deterministic fast-path for compile/lint/synthesis defects (saves 20s LLM round-trip)
+        if (not lint_clean or not comp_clean or not synth_clean) and defect_msgs:
+            return CorrectionTask(
+                root_cause_analysis="Lint, compilation, or synthesis defect detected in RTL.",
+                target_agent="rtl_coder",
+                fault_classification=FaultClassification.RTL_BUG,
+                specific_corrections=defect_msgs,
+                requires_human_escalation=False,
+                escalation_reason=None,
+            )
+
         try:
             task = super().execute(
                 input_data,
@@ -55,10 +66,13 @@ class ReflectionAgent(BaseAgent[Dict[str, Any], CorrectionTask]):
             if not lint_clean or not comp_clean or not synth_clean:
                 task.target_agent = "rtl_coder"
                 task.fault_classification = FaultClassification.RTL_BUG
+                task.requires_human_escalation = False
                 if not task.specific_corrections and defect_msgs:
                     task.specific_corrections = defect_msgs
-            elif not sim_clean and task.target_agent not in ("rtl_coder", "verification_engineer"):
-                task.target_agent = "rtl_coder"
+            elif not sim_clean:
+                task.requires_human_escalation = False
+                if task.target_agent not in ("rtl_coder", "verification_engineer"):
+                    task.target_agent = "rtl_coder"
             return task
         except Exception:
             if not lint_clean or not comp_clean or not synth_clean:

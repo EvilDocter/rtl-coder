@@ -267,9 +267,9 @@ class Orchestrator:
         state = ctx.current_state
         try:
             return self._step_inner(ctx)
-        except RuntimeError:
-            raise
         except Exception as err:
+            if isinstance(err, RuntimeError) and "not configured" in str(err):
+                raise
             stage_name = state.value
             retries = ctx.stage_retries.get(stage_name, 0) + 1
             ctx.stage_retries[stage_name] = retries
@@ -407,13 +407,13 @@ class Orchestrator:
                 "repair_iteration": ctx.iteration,
             }
             if ctx.requirements:
-                context["requirements"] = ctx.requirements.model_dump()
+                context["requirements"] = ctx.requirements.model_dump(mode="json")
             if ctx.rtl and ctx.rtl.rtl_code:
                 context["previous_rtl_code"] = ctx.rtl.rtl_code
             if ctx.correction:
-                context["correction"] = ctx.correction.model_dump()
+                context["correction"] = ctx.correction.model_dump(mode="json")
             if ctx.review:
-                context["review"] = ctx.review.model_dump()
+                context["review"] = ctx.review.model_dump(mode="json")
 
             ctx.rtl = self.rtl_agent.execute(ctx.architecture, run_id=ctx.run_id, context=context)
             rtl_path = ctx.run_paths.rtl_dir / f"{ctx.rtl.module_name}.v"
@@ -460,16 +460,17 @@ class Orchestrator:
             if ctx.verification and ctx.verification.testbench_code:
                 verif_context["previous_testbench_code"] = ctx.verification.testbench_code
             if ctx.correction:
-                verif_context["correction"] = ctx.correction.model_dump()
+                verif_context["correction"] = ctx.correction.model_dump(mode="json")
             if ctx.review:
-                verif_context["review"] = ctx.review.model_dump()
+                verif_context["review"] = ctx.review.model_dump(mode="json")
 
             sig = inspect.signature(self.verif_agent.execute)
             if "context" in sig.parameters and (ctx.iteration > 0 or ctx.correction or ctx.review):
                 ctx.verification = self.verif_agent.execute(ctx.requirements, run_id=ctx.run_id, context=verif_context)
             else:
                 ctx.verification = self.verif_agent.execute(ctx.requirements, run_id=ctx.run_id)
-            tb_path = ctx.run_paths.verification_dir / f"tb_{ctx.verification.top_module}.v"
+            tb_stem = ctx.verification.top_module[3:] if ctx.verification.top_module.startswith("tb_") else ctx.verification.top_module
+            tb_path = ctx.run_paths.verification_dir / f"tb_{tb_stem}.v"
             with open(tb_path, "w", encoding="utf-8") as f:
                 f.write(ctx.verification.testbench_code)
             ctx.verification.file_path = tb_path

@@ -17,8 +17,9 @@ class InferenceGatewayClient:
        directly to the local OllamaClient without disrupting the pipeline.
     """
 
-    def __init__(self, gateway_url: Optional[str] = None):
+    def __init__(self, gateway_url: Optional[str] = None, in_process: bool = False):
         self.gateway_url = (gateway_url or f"http://{config.host}:{config.port}").rstrip("/")
+        self.in_process = in_process
         self._in_process_fallback = OllamaClient()
 
     def generate(
@@ -42,14 +43,27 @@ class InferenceGatewayClient:
             run_id=run_id,
         )
 
+        if self.in_process:
+            return self._in_process_fallback.generate(req)
+
         # 1. Try calling the HTTP service
         try:
             with httpx.Client(timeout=config.request_timeout_seconds) as client:
                 res = client.post(f"{self.gateway_url}/generate", json=req.model_dump())
                 if res.status_code == 200:
                     return GenerateResponse(**res.json())
+                if res.status_code == 502:
+                    detail = res.json().get("detail", "Gateway inference failed") if res.text else "Gateway inference failed"
+                    return GenerateResponse(
+                        success=False,
+                        content="",
+                        raw_content="",
+                        model_used=model or config.primary_model,
+                        latency_ms=0.0,
+                        error_message=str(detail),
+                    )
         except Exception:
             pass
 
-        # 2. Seamless fallback to in-process local client
+        # 2. Seamless fallback to in-process local client when HTTP server is unreachable
         return self._in_process_fallback.generate(req)

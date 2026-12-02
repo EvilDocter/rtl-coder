@@ -4,13 +4,13 @@ Provides a unified, privacy-preserving HTTP /generate endpoint for all 7 agents,
 insulating the agent framework from local LLM serving details.
 """
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from gateway.client import OllamaClient
 from gateway.config import config
 from gateway.schemas import GenerateRequest, GenerateResponse, HealthResponse
-from web.dashboard import router as dashboard_router
+from web.dashboard import _require_local_client, router as dashboard_router
 
 app = FastAPI(
     title="RTL-Coder Local Inference Gateway & Dashboard",
@@ -18,14 +18,30 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# Enable CORS for local client tools and web dashboard
+# Restrict CORS to localhost and the configured domain
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "https://rtllabs.co.in",
+        "https://www.rtllabs.co.in",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def _add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
 
 # Mount Dashboard & Management APIs
 app.include_router(dashboard_router)
@@ -49,8 +65,9 @@ def health_check() -> HealthResponse:
 
 
 @app.post("/generate", response_model=GenerateResponse, tags=["Inference"])
-def generate(request: GenerateRequest) -> GenerateResponse:
-    """Core endpoint: generates structured hardware collateral via local LLM."""
+def generate(request: GenerateRequest, http_request: Request) -> GenerateResponse:
+    """Core endpoint: generates structured hardware collateral via local LLM (localhost only)."""
+    _require_local_client(http_request)
     response = ollama_client.generate(request)
     if not response.success:
         raise HTTPException(

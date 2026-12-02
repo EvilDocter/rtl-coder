@@ -106,7 +106,20 @@ class ReviewerAgent(BaseAgent[Dict[str, Any], ReviewFinding]):
                 defects=[],
             )
 
-        # If failures exist, enrich summary with LLM while preserving objective tool flags & parsed defects
+        # Deterministic fast-path: if objective EDA defects were parsed directly from tool logs,
+        # return immediately without spending an extra 20s LLM pass just to rephrase the summary.
+        if defects:
+            return ReviewFinding(
+                status="FAIL",
+                summary=f"EDA flow detected {len(defects)} defect(s) across stages.",
+                compilation_clean=compilation_clean,
+                simulation_clean=simulation_clean,
+                lint_clean=lint_clean,
+                synthesis_clean=synthesis_clean,
+                defects=defects,
+            )
+
+        # If failures exist without parsed defects, enrich summary with LLM while preserving flags
         try:
             llm_finding = super().execute(input_data, run_id=run_id, context=context, max_repair_attempts=max_repair_attempts)
             merged_defects = defects if defects else llm_finding.defects

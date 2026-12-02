@@ -1,0 +1,27 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: rtl-labs-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  rtl-labs:
+    build: .
+    container_name: rtl-labs-web
+    restart: unless-stopped
+    depends_on:
+      - ollama
+    ports:
+      - "8000:8000"
+    environment:
+      - GATEWAY_OLLAMA_BASE_URL=http://ollama:11434
+      - GATEWAY_FAST_MODEL=qwen2.5-coder:1.5b
+      - GATEWAY_PRIMARY_MODEL=qwen2.5-coder:3b
+    volumes:
+      - ./runs:/app/runs
+
+volumes:
+  ollama_data:

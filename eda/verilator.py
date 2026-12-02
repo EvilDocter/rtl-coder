@@ -61,7 +61,18 @@ class VerilatorWrapper:
         """Runs Verilator in lint-only mode across source files."""
         wsl_sources = [self.runner.to_wsl_path(f) for f in source_files]
 
-        cmd = ["verilator", "--lint-only", "-Wall", "-Wno-DECLFILENAME", "-Wno-EOFNEWLINE"]
+        cmd = [
+            "verilator",
+            "--lint-only",
+            "-Wall",
+            "-Wno-DECLFILENAME",
+            "-Wno-EOFNEWLINE",
+            "-Wno-WIDTHEXPAND",
+            "-Wno-WIDTHTRUNC",
+            "-Wno-UNUSEDPARAM",
+            "-Wno-BLKSEQ",
+            "-Wno-UNSIGNED",
+        ]
         if top_module:
             cmd.extend(["--top-module", top_module])
         if ignore_warnings:

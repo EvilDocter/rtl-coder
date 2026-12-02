@@ -1,7 +1,7 @@
 """Interactive Web Dashboard for the Multi-Agent RTL Coder Framework."""
 
 from datetime import datetime
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 import json
 import os
@@ -2313,9 +2313,9 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
             <div class="composer-bar">
               <select id="mode-select" class="profile-select" aria-label="Inference profile" onchange="syncProfileSetting()">
-                <option value="flash">RTL FLASH</option>
-                <option value="max" selected>RTL MAX</option>
-                <option value="ultra">RTL ULTRA</option>
+                <option value="flash" selected>RTL FLASH (1.5B Fast)</option>
+                <option value="max">RTL MAX (3B)</option>
+                <option value="ultra">RTL ULTRA (3B + 1.5B)</option>
               </select>
 
               <button type="button" class="send-btn" id="run-btn" onclick="startGeneration()" aria-label="Execute pipeline">
@@ -2380,7 +2380,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="popover-title">Workbench settings</div>
     <div class="popover-row">
       <span class="popover-key">Default model</span>
-      <span class="popover-val" id="set-profile">RTL MAX (3B)</span>
+      <span class="popover-val" id="set-profile">RTL FLASH (1.5B)</span>
     </div>
     <div class="popover-row">
       <span class="popover-key">Max repair loop</span>
@@ -2419,7 +2419,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="popover-row">
         <span class="popover-key">Inference Engine</span>
-        <span class="popover-val">qwen2.5-coder:3b (Local)</span>
+        <span class="popover-val">qwen2.5-coder:1.5b / 3b (Local)</span>
       </div>
       <div class="popover-row">
         <span class="popover-key">EDA Toolchain</span>
@@ -2451,7 +2451,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     let allRuns = [];
     let activeRunId = null;
     let activeRunData = null;
-    let activeMode = 'fast';
+    let activeMode = 'flash';
     let pollInterval = null;
     let elapsedTimer = null;
     let runStartMs = null;
@@ -2493,7 +2493,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     function syncProfileSetting() {
       const m = document.getElementById('mode-select').value;
       const labels = { flash: 'RTL FLASH (1.5B)', max: 'RTL MAX (3B)', ultra: 'RTL ULTRA (3B + 1.5B)' };
-      document.getElementById('set-profile').innerText = labels[m] || 'RTL MAX (3B)';
+      document.getElementById('set-profile').innerText = labels[m] || 'RTL FLASH (1.5B)';
     }
 
     function showError(msg, retryFn = null) {
@@ -3138,7 +3138,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       }
 
       clearError();
-      activeMode = document.getElementById('mode-select').value || 'max';
+      activeMode = document.getElementById('mode-select').value || 'flash';
       const btn = document.getElementById('run-btn');
       btn.disabled = true;
       document.getElementById('run-btn-label').innerText = 'Running…';
@@ -4087,10 +4087,30 @@ def list_runs() -> List[Dict[str, Any]]:
     return results
 
 
+def _safe_run_dir(run_id: str) -> Path:
+    """Validates run_id against path traversal and resolves it inside runs/."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", run_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid run_id")
+    runs_base = (config.base_dir / "runs").resolve()
+    target = (runs_base / run_id).resolve()
+    if not target.is_relative_to(runs_base):
+        raise HTTPException(status_code=400, detail="Invalid run_id path")
+    return target
+
+
+def _require_local_client(request: Request) -> None:
+    """Blocks destructive/host-GUI endpoints when accessed through a public proxy or tunnel."""
+    if request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for"):
+        raise HTTPException(status_code=403, detail="Action restricted to localhost")
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(status_code=403, detail="Action restricted to localhost")
+
+
 @router.get("/api/runs/{run_id}")
 def get_run(run_id: str) -> Dict[str, Any]:
     """Retrieves full collateral, code, and reports for a given run."""
-    run_dir = config.base_dir / "runs" / run_id
+    run_dir = _safe_run_dir(run_id)
     if not run_dir.exists():
         raise HTTPException(status_code=404, detail="Run not found")
 
@@ -4138,7 +4158,7 @@ def get_run(run_id: str) -> Dict[str, Any]:
 @router.get("/api/runs/{run_id}/live")
 def get_run_live(run_id: str) -> Dict[str, Any]:
     """Retrieves real-time status and live generated collateral for visualization."""
-    run_dir = config.base_dir / "runs" / run_id
+    run_dir = _safe_run_dir(run_id)
     if not run_dir.exists():
         raise HTTPException(status_code=404, detail="Run not found")
 
@@ -4205,7 +4225,7 @@ def get_run_live(run_id: str) -> Dict[str, Any]:
 
 class RunRequest(BaseModel):
     spec_text: str
-    mode: str = "fast"
+    mode: str = "flash"
 
 
 _active_cancel_events: Dict[str, threading.Event] = {}
@@ -4249,7 +4269,7 @@ def _cleanup_stale_runs_on_startup():
     _abort_all_running_jobs("Stopped previous request on dashboard startup.")
 
 
-def _run_pipeline_worker(run_id: str, spec_text: str, mode: str = "3b", cancel_event: threading.Event = None):
+def _run_pipeline_worker(run_id: str, spec_text: str, mode: str = "flash", cancel_event: threading.Event = None):
     """Executes the closed-loop pipeline asynchronously in a background thread."""
     from agents import (
         ArchitectAgent,
@@ -4277,10 +4297,11 @@ def _run_pipeline_worker(run_id: str, spec_text: str, mode: str = "3b", cancel_e
             max_iterations=8,
         )
 
-        client = InferenceGatewayClient()
-        mode_norm = (mode or "max").lower()
-        if mode_norm in ("flash", "fast"):
-            # RTL FLASH: 1.5B across every LLM agent for fast execution
+        client = InferenceGatewayClient(in_process=True)
+        mode_norm = (mode or "flash").lower()
+        is_flash = mode_norm in ("flash", "fast", "1.5b")
+        if is_flash:
+            # RTL FLASH: strictly 1.5B across every LLM agent (zero model swaps, fast execution)
             aux_model = config.fast_model
             coder_model = config.fast_model
         elif mode_norm in ("ultra", "balanced"):
@@ -4288,13 +4309,18 @@ def _run_pipeline_worker(run_id: str, spec_text: str, mode: str = "3b", cancel_e
             aux_model = config.fast_model
             coder_model = config.primary_model
         else:
-            # RTL MAX (default): 3B across every LLM agent
+            # RTL MAX: 3B across every LLM agent
             aux_model = config.primary_model
             coder_model = config.primary_model
 
         spec_agent = SpecificationAnalystAgent(gateway_client=client, model=aux_model, temperature=0.0)
         arch_agent = ArchitectAgent(gateway_client=client, model=aux_model, temperature=0.0)
-        rtl_agent = RTLCoderAgent(gateway_client=client, model=coder_model, temperature=0.0)
+        rtl_agent = RTLCoderAgent(
+            gateway_client=client,
+            model=coder_model,
+            temperature=0.0,
+            allow_model_escalation=not is_flash,
+        )
         verif_agent = VerificationEngineerAgent(gateway_client=client, model=coder_model, temperature=0.0)
         script_agent = ScriptEngineerAgent(gateway_client=client, model=aux_model, temperature=0.0)
         eda_executor = RealEDAExecutor()
@@ -4403,7 +4429,7 @@ def _build_chat_guide_payload(spec_text: str, kind: str) -> Dict[str, Any]:
             ok, _ = client.check_health()
             if ok:
                 answer = client.generate(
-                    model=config.primary_model,
+                    model=config.fast_model,
                     prompt=(
                         f"You are RTL labs. Assistant (powered by IIT Dharwad), built specifically for Verilog-2001 RTL design, "
                         f"testbench verification, and WSL2 EDA flows (Verilator, Icarus Verilog, Yosys). "
@@ -4419,7 +4445,7 @@ def _build_chat_guide_payload(spec_text: str, kind: str) -> Dict[str, Any]:
         "title": "RTL labs. Workbench Guide",
         "intro": (
             "I am RTL labs., an automated Verilog-2001 hardware synthesis and EDA verification workbench "
-            "(powered by IIT Dharwad & RTL Coder 3B). I am built specifically to design digital hardware modules, "
+            "(powered by IIT Dharwad & Qwen2.5-Coder 1.5B/3B). I am built specifically to design digital hardware modules, "
             "generate self-checking testbenches, run real Verilator/Icarus/Yosys EDA checks in WSL2, and automatically repair defects."
         ),
         "answer": answer,
@@ -4440,6 +4466,11 @@ def _build_chat_guide_payload(spec_text: str, kind: str) -> Dict[str, Any]:
 @router.post("/api/runs")
 def trigger_run(payload: RunRequest) -> Dict[str, Any]:
     """Dispatches either a conversational guide reply or the full multi-agent RTL pipeline."""
+    if len(payload.spec_text or "") > 12000:
+        raise HTTPException(status_code=413, detail="Specification exceeds 12,000 character limit")
+    with _active_cancel_lock:
+        if len(_active_cancel_events) >= 2:
+            raise HTTPException(status_code=429, detail="Server busy: max concurrent synthesis runs reached")
     query_kind = _classify_conversational_query(payload.spec_text)
     if query_kind in ("guide", "qa"):
         return _build_chat_guide_payload(payload.spec_text, query_kind)
@@ -4456,8 +4487,10 @@ def trigger_run(payload: RunRequest) -> Dict[str, Any]:
 
     run_dir = runs_base / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
-    is_flash = (payload.mode or "").lower() in ("flash", "fast")
+    is_flash = (payload.mode or "").lower() in ("flash", "fast", "1.5b")
     init_badge = "1.5B" if is_flash else "3B"
+    coder_badge = "1.5B" if is_flash else "3B"
+    aux_badge = "1.5B" if (is_flash or (payload.mode or "").lower() in ("ultra", "balanced")) else "3B"
     initial_status = {
         "run_id": run_id,
         "display_name": run_id,
@@ -4468,14 +4501,14 @@ def trigger_run(payload: RunRequest) -> Dict[str, Any]:
         "iteration": 0,
         "progress_percent": 8,
         "stages": {
-            "SPEC_ANALYSIS": {"name": "Spec Analyst", "status": "RUNNING", "detail": f"Extracting ports & clocking with {init_badge}", "badge": init_badge},
-            "ARCHITECTURE_DESIGN": {"name": "Architect", "status": "WAITING", "detail": "Pending microarchitecture planning", "badge": "3B"},
-            "RTL_GENERATION": {"name": "RTL Coder", "status": "WAITING", "detail": "Pending Verilog synthesis", "badge": "3B"},
-            "VERIFICATION_GENERATION": {"name": "Verif Engineer", "status": "WAITING", "detail": "Pending testbench generation", "badge": "3B"},
+            "SPEC_ANALYSIS": {"name": "Spec Analyst", "status": "RUNNING", "detail": f"Extracting ports & clocking with {aux_badge}", "badge": aux_badge},
+            "ARCHITECTURE_DESIGN": {"name": "Architect", "status": "WAITING", "detail": "Pending microarchitecture planning", "badge": aux_badge},
+            "RTL_GENERATION": {"name": "RTL Coder", "status": "WAITING", "detail": "Pending Verilog synthesis", "badge": coder_badge},
+            "VERIFICATION_GENERATION": {"name": "Verif Engineer", "status": "WAITING", "detail": "Pending testbench generation", "badge": coder_badge},
             "SCRIPT_ENGINEER": {"name": "Script Engineer", "status": "WAITING", "detail": "Pending EDA script generation", "badge": "Auto"},
             "EDA_EXECUTION": {"name": "EDA Engine", "status": "WAITING", "detail": "Pending WSL2 execution", "badge": "WSL2"},
             "REVIEW": {"name": "Reviewer", "status": "WAITING", "detail": "Pending verification review", "badge": "Audit"},
-            "REFLECTION": {"name": "Reflection", "status": "WAITING", "detail": "Pending diagnosis & repair", "badge": "3B"},
+            "REFLECTION": {"name": "Reflection", "status": "WAITING", "detail": "Pending diagnosis & repair", "badge": aux_badge},
         },
         "logs": [
             {"time": datetime.now().strftime("%H:%M:%S"), "agent": "System", "message": f"Run '{run_id}' registered. Closed-loop multi-agent flow dispatched."}
@@ -4548,8 +4581,9 @@ def _force_remove_dir(path: Path) -> bool:
 
 
 @router.delete("/api/runs")
-def delete_all_runs() -> Dict[str, Any]:
-    """Stops active runs and deletes all past execution directories under runs/."""
+def delete_all_runs(request: Request) -> Dict[str, Any]:
+    """Stops active runs and deletes all past execution directories under runs/ (localhost only)."""
+    _require_local_client(request)
     _abort_all_running_jobs("Stopped because all past executions were deleted.")
     runs_dir = config.base_dir / "runs"
     deleted = 0
@@ -4562,8 +4596,9 @@ def delete_all_runs() -> Dict[str, Any]:
 
 
 @router.post("/api/system/restart")
-def restart_system() -> Dict[str, Any]:
-    """Stops all previous active/stale requests and resets backend for a fresh chat."""
+def restart_system(request: Request) -> Dict[str, Any]:
+    """Stops all previous active/stale requests and resets backend for a fresh chat (localhost only)."""
+    _require_local_client(request)
     stopped = _abort_all_running_jobs("Stopped by dashboard restart.")
     ollama = OllamaClient()
     ok, _ = ollama.check_health()
@@ -4571,9 +4606,10 @@ def restart_system() -> Dict[str, Any]:
 
 
 @router.post("/api/runs/{run_id}/wave")
-def launch_wave(run_id: str):
-    """Triggers GTKWave for a given run."""
-    run_dir = config.base_dir / "runs" / run_id
+def launch_wave(run_id: str, request: Request):
+    """Triggers GTKWave for a given run (localhost only)."""
+    _require_local_client(request)
+    run_dir = _safe_run_dir(run_id)
     vcd_files = list((run_dir / "reports").glob("*.vcd")) + list((run_dir / "verification").glob("*.vcd"))
     if vcd_files:
         runner = WSLCommandRunner()
