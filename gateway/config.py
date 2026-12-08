@@ -20,7 +20,7 @@ class GatewayConfig(BaseModel):
         description="Optional Google Gemini API key for cloud inference"
     )
     gemini_model: str = Field(
-        default=os.getenv("GATEWAY_GEMINI_MODEL", "gemini-2.5-flash"),
+        default=os.getenv("GATEWAY_GEMINI_MODEL", "gemini-3.5-flash-lite"),
         description="Gemini model used when GEMINI_API_KEY is set"
     )
 
