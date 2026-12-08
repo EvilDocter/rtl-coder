@@ -2316,6 +2316,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
                 <option value="flash" selected>RTL FLASH (1.5B Fast)</option>
                 <option value="max">RTL MAX (3B)</option>
                 <option value="ultra">RTL ULTRA (3B + 1.5B)</option>
+                <option value="gemini" disabled>🔒 Gemini Cloud (API Key Required)</option>
               </select>
 
               <button type="button" class="send-btn" id="run-btn" onclick="startGeneration()" aria-label="Execute pipeline">
@@ -2492,7 +2493,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     function syncProfileSetting() {
       const m = document.getElementById('mode-select').value;
-      const labels = { flash: 'RTL FLASH (1.5B)', max: 'RTL MAX (3B)', ultra: 'RTL ULTRA (3B + 1.5B)' };
+      const labels = { flash: 'RTL FLASH (1.5B)', max: 'RTL MAX (3B)', ultra: 'RTL ULTRA (3B + 1.5B)', gemini: 'Gemini 3.5 Flash-Lite (Cloud)' };
       document.getElementById('set-profile').innerText = labels[m] || 'RTL FLASH (1.5B)';
     }
 
@@ -2987,9 +2988,24 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         if (statusRes.ok) {
           const st = await statusRes.json();
           document.getElementById('pop-wsl').innerText = st.wsl_ready ? 'Active' : 'Offline';
-          document.getElementById('pop-primary').innerText = st.primary_model || 'qwen2.5-coder:3b';
-          document.getElementById('pop-fast').innerText = st.fast_model || 'qwen2.5-coder:1.5b';
+          document.getElementById('pop-primary').innerText = st.cloud_mode ? (st.gemini_model || 'gemini-3.5-flash-lite') : (st.primary_model || 'qwen2.5-coder:3b');
+          document.getElementById('pop-fast').innerText = st.cloud_mode ? (st.gemini_model || 'gemini-3.5-flash-lite') : (st.fast_model || 'qwen2.5-coder:1.5b');
           document.getElementById('pop-ollama').innerText = st.ollama_online ? 'Online' : 'Offline';
+
+          const modeSel = document.getElementById('mode-select');
+          if (modeSel && st.cloud_mode) {
+            for (const opt of modeSel.options) {
+              if (opt.value === 'gemini') {
+                opt.disabled = false;
+                opt.text = 'Gemini 3.5 Flash-Lite (Cloud)';
+              } else {
+                opt.disabled = true;
+                if (!opt.text.startsWith('🔒')) opt.text = '🔒 ' + opt.text + ' (Local Locked)';
+              }
+            }
+            modeSel.value = 'gemini';
+            syncProfileSetting();
+          }
         }
       } catch (e) {
         // Environment popover remains available with default labels
@@ -3982,6 +3998,8 @@ def system_status() -> Dict[str, Any]:
     ok, models = ollama.check_health()
     return {
         "ollama_online": ok,
+        "cloud_mode": bool(config.gemini_api_key),
+        "gemini_model": config.gemini_model,
         "primary_model": config.primary_model,
         "fast_model": config.fast_model,
         "installed_models": models,
