@@ -19,7 +19,9 @@ class OllamaClient:
         self.base_url = (base_url or config.ollama_base_url).rstrip("/")
 
     def check_health(self) -> Tuple[bool, List[str]]:
-        """Checks if local Ollama daemon is active and returns installed model names."""
+        """Checks if local Ollama daemon is active (or Gemini API key is configured) and returns model names."""
+        if config.gemini_api_key:
+            return True, [config.gemini_model]
         try:
             with httpx.Client(timeout=5.0) as client:
                 res = client.get(f"{self.base_url}/api/tags")
@@ -119,40 +121,74 @@ class OllamaClient:
         for attempt in range(config.max_retries):
             retries_used = attempt
             try:
-                payload: Dict[str, Any] = {
-                    "model": model_name,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": current_prompt},
-                    ],
-                    "stream": False,
-                    "keep_alive": "15m",
-                    "options": {
-                        "temperature": request.temperature,
-                        "num_ctx": 4096,
-                        "num_predict": 1000,
-                        "repeat_penalty": 1.15,
-                    },
-                }
+                if config.gemini_api_key:
+                    gemini_model = config.gemini_model
+                    gem_payload: Dict[str, Any] = {
+                        "systemInstruction": {"parts": [{"text": system_prompt}]},
+                        "contents": [{"role": "user", "parts": [{"text": current_prompt}]}],
+                        "generationConfig": {
+                            "temperature": request.temperature,
+                            "maxOutputTokens": 2048,
+                        },
+                    }
+                    if request.json_mode:
+                        gem_payload["generationConfig"]["responseMimeType"] = "application/json"
 
-                if request.json_mode:
-                    payload["format"] = "json"
+                    with httpx.Client(timeout=config.request_timeout_seconds) as client:
+                        http_resp = client.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
+                            params={"key": config.gemini_api_key},
+                            json=gem_payload,
+                        )
 
-                with httpx.Client(timeout=config.request_timeout_seconds) as client:
-                    http_resp = client.post(
-                        f"{self.base_url}/api/chat",
-                        json=payload,
-                    )
+                    if http_resp.status_code != 200:
+                        last_error = f"Gemini returned HTTP {http_resp.status_code}: {http_resp.text}"
+                        time.sleep(1.0)
+                        continue
 
-                if http_resp.status_code != 200:
-                    last_error = f"Ollama returned HTTP {http_resp.status_code}: {http_resp.text}"
-                    time.sleep(1.0)
-                    continue
+                    data = http_resp.json()
+                    candidates = data.get("candidates") or []
+                    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
+                    raw_response_text = "".join(p.get("text", "") for p in parts)
+                    usage = data.get("usageMetadata") or {}
+                    prompt_tokens = usage.get("promptTokenCount", 0)
+                    completion_tokens = usage.get("candidatesTokenCount", 0)
+                    model_name = gemini_model
+                else:
+                    payload: Dict[str, Any] = {
+                        "model": model_name,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": current_prompt},
+                        ],
+                        "stream": False,
+                        "keep_alive": "15m",
+                        "options": {
+                            "temperature": request.temperature,
+                            "num_ctx": 4096,
+                            "num_predict": 1000,
+                            "repeat_penalty": 1.15,
+                        },
+                    }
 
-                data = http_resp.json()
-                raw_response_text = data.get("message", {}).get("content", "")
-                prompt_tokens = data.get("prompt_eval_count", 0)
-                completion_tokens = data.get("eval_count", 0)
+                    if request.json_mode:
+                        payload["format"] = "json"
+
+                    with httpx.Client(timeout=config.request_timeout_seconds) as client:
+                        http_resp = client.post(
+                            f"{self.base_url}/api/chat",
+                            json=payload,
+                        )
+
+                    if http_resp.status_code != 200:
+                        last_error = f"Ollama returned HTTP {http_resp.status_code}: {http_resp.text}"
+                        time.sleep(1.0)
+                        continue
+
+                    data = http_resp.json()
+                    raw_response_text = data.get("message", {}).get("content", "")
+                    prompt_tokens = data.get("prompt_eval_count", 0)
+                    completion_tokens = data.get("eval_count", 0)
 
                 # Process Output
                 if not request.json_mode:

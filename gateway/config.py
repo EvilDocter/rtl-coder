@@ -14,6 +14,16 @@ class GatewayConfig(BaseModel):
         description="Local Ollama serving endpoint"
     )
 
+    # Optional Cloud Gemini API (used when GEMINI_API_KEY is set)
+    gemini_api_key: str = Field(
+        default=os.getenv("GEMINI_API_KEY", ""),
+        description="Optional Google Gemini API key for cloud inference"
+    )
+    gemini_model: str = Field(
+        default=os.getenv("GATEWAY_GEMINI_MODEL", "gemini-2.5-flash"),
+        description="Gemini model used when GEMINI_API_KEY is set"
+    )
+
     # Models
     primary_model: str = Field(
         default=os.getenv("GATEWAY_PRIMARY_MODEL", "qwen2.5-coder:3b"),
