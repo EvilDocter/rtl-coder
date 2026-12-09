@@ -24,7 +24,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light only">
   <meta name="theme-color" content="#FFFDFB">
   <link rel="icon" type="image/png" href="/logo.png">
@@ -85,6 +85,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     html, body {
       height: 100%;
+      height: 100dvh;
       color-scheme: only light;
       forced-color-adjust: none;
       background-color: var(--claude-paper);
@@ -93,11 +94,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       font-size: 14px;
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
+      -webkit-text-size-adjust: 100%;
       overflow: hidden;
     }
 
     body {
-      padding: 12px;
+      padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
       display: flex;
       flex-direction: column;
       gap: 12px;
@@ -347,7 +349,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       display: grid;
       grid-template-columns: calc(var(--sidebar-w) + 12px) minmax(0, 1fr) calc(var(--inspector-w) + 12px);
       position: relative;
-      z-index: 1;
       transition: grid-template-columns 200ms var(--ease-out);
     }
     .app-shell.sidebar-collapsed {
@@ -555,6 +556,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       min-height: 0;
       background: transparent;
       position: relative;
+      z-index: 1;
     }
     .thread-scroll {
       flex: 1;
@@ -1997,10 +1999,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .drawer-backdrop.open { display: block; }
 
     @media (max-width: 1100px) {
-      .app-shell {
+      .app-shell,
+      .app-shell.inspector-collapsed {
         grid-template-columns: calc(var(--sidebar-w) + 12px) minmax(0, 1fr);
       }
-      .app-shell.sidebar-collapsed {
+      .app-shell.sidebar-collapsed,
+      .app-shell.sidebar-collapsed.inspector-collapsed {
         grid-template-columns: 0px minmax(0, 1fr);
       }
       .inspector-rail {
@@ -2025,27 +2029,127 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     @media (max-width: 800px) {
       .app-shell,
       .app-shell.sidebar-collapsed,
-      .app-shell.inspector-collapsed {
+      .app-shell.inspector-collapsed,
+      .app-shell.sidebar-collapsed.inspector-collapsed {
         grid-template-columns: minmax(0, 1fr);
       }
+      .kbd-hint { display: none; }
       .sidebar {
         position: fixed;
-        top: 72px;
-        left: 12px;
-        bottom: 12px;
+        top: calc(var(--topbar-h) + max(12px, env(safe-area-inset-top)) + 10px);
+        left: max(10px, env(safe-area-inset-left));
+        bottom: max(10px, env(safe-area-inset-bottom));
         margin-right: 0;
-        width: var(--sidebar-w);
-        max-width: calc(100vw - 24px);
+        width: min(300px, calc(100vw - 20px));
+        max-width: calc(100vw - 20px);
         background: var(--claude-paper);
         z-index: 40;
         transform: translateX(0);
         opacity: 1 !important;
         pointer-events: auto !important;
+        -webkit-overflow-scrolling: touch;
+      }
+      .inspector-rail {
+        top: calc(var(--topbar-h) + max(12px, env(safe-area-inset-top)) + 10px);
+        right: max(10px, env(safe-area-inset-right));
+        bottom: max(10px, env(safe-area-inset-bottom));
+        width: min(320px, calc(100vw - 20px));
+        max-width: calc(100vw - 20px);
+        -webkit-overflow-scrolling: touch;
       }
       .app-shell.sidebar-collapsed .sidebar {
         transform: translateX(calc(-100% - 24px));
         pointer-events: none !important;
       }
+    }
+
+    @media (max-width: 640px) {
+      body {
+        padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+        gap: 8px;
+      }
+      .topbar {
+        padding: 0 8px;
+        border-radius: 10px;
+      }
+      .topbar-left, .topbar-right { gap: 6px; }
+      .icon-btn { width: 40px; min-height: 40px; }
+      .brand { font-size: 14px; gap: 8px; padding: 0 2px; }
+      .brand-logo-tile, .brand-logo-tile img { width: 30px; height: 30px; }
+      .health-btn { min-height: 36px; padding: 0 9px; font-size: 12px; gap: 6px; }
+      .powered-prefix { display: none; }
+      .popover {
+        width: min(290px, calc(100vw - 24px));
+        max-width: calc(100vw - 24px);
+      }
+      .settings-popover {
+        left: 12px;
+        width: min(280px, calc(100vw - 24px));
+        bottom: max(68px, calc(env(safe-area-inset-bottom) + 60px));
+      }
+      .thread-scroll {
+        padding: 12px 6px 12px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .empty-state { margin: 8px auto 8px; }
+      .empty-logo-tile { width: 54px; height: 54px; margin-bottom: 12px; }
+      .empty-logo-tile img { width: 54px; height: 54px; }
+      .empty-heading { font-size: 20px; }
+      .empty-sub { font-size: 13px; margin-bottom: 16px; }
+      .category-card { min-height: 110px; padding: 12px 14px; }
+      .assistant-avatar { display: none; }
+      .assistant-msg-row { max-width: 100%; }
+      .user-bubble { max-width: 92%; font-size: 14px; }
+      .run-card-header { padding: 12px; gap: 8px; }
+      .run-card-actions { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
+      .tabs-bar {
+        padding: 0 8px;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+      }
+      .tabs-bar::-webkit-scrollbar { display: none; }
+      .tab-btn { min-height: 44px; padding: 0 10px; font-size: 13px; }
+      .tab-panel { padding: 10px; }
+      .code-toolbar { flex-wrap: wrap; gap: 6px; padding: 8px; }
+      .code-toolbar-actions { flex-wrap: wrap; gap: 5px; max-width: 100%; }
+      .code-scroll { max-height: 52dvh; -webkit-overflow-scrolling: touch; }
+      .code-table { font-size: 12px; }
+      .code-ln { min-width: 34px; padding: 0 8px; }
+      .code-line { padding: 0 10px; }
+      .composer-dock { padding: 4px 2px 2px; }
+      .composer-box, .composer-box.is-compact { padding: 8px 10px; border-radius: 12px; }
+      .composer-textarea,
+      .profile-select,
+      .search-input,
+      .param-input,
+      .param-select,
+      .account-modal input {
+        font-size: 16px;
+      }
+      .composer-bar { gap: 8px; flex-wrap: nowrap; }
+      .profile-select {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: 100%;
+        min-height: 44px;
+        text-overflow: ellipsis;
+      }
+      .send-btn {
+        flex-shrink: 0;
+        min-height: 44px;
+        padding: 0 14px;
+        font-size: 14px;
+      }
+      .icon-btn,
+      .toolbar-btn,
+      .mini-btn,
+      .param-action-btn,
+      .btn-secondary {
+        min-height: 42px;
+      }
+      .param-widget { max-height: 44dvh; overflow-y: auto; padding: 10px 12px; }
+      .param-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+      .account-modal { padding: 16px; max-height: 88dvh; overflow-y: auto; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -2080,7 +2184,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="topbar-right">
       <button type="button" class="health-btn" id="health-btn" aria-expanded="false" aria-controls="health-popover" onclick="event.stopPropagation(); toggleMenuPopover('health-popover', 'health-btn')">
         <img class="powered-logo" src="/iit-dwd-logo.png" width="22" height="22" alt="IIT Dharwad logo">
-        <span>Powered By IIT DWD</span>
+        <span><span class="powered-prefix">Powered By </span>IIT DWD</span>
       </button>
 
       <div class="popover" id="health-popover" role="dialog" aria-label="Environment details" hidden>
@@ -2545,12 +2649,22 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     }
 
     function toggleSidebar() {
-      document.getElementById('app-shell').classList.toggle('sidebar-collapsed');
+      const shell = document.getElementById('app-shell');
+      const willOpen = shell.classList.contains('sidebar-collapsed');
+      if (willOpen && window.innerWidth <= 1100) {
+        shell.classList.add('inspector-collapsed');
+      }
+      shell.classList.toggle('sidebar-collapsed');
       syncBackdrop();
     }
 
     function toggleInspector() {
-      document.getElementById('app-shell').classList.toggle('inspector-collapsed');
+      const shell = document.getElementById('app-shell');
+      const willOpen = shell.classList.contains('inspector-collapsed');
+      if (willOpen && window.innerWidth <= 800) {
+        shell.classList.add('sidebar-collapsed');
+      }
+      shell.classList.toggle('inspector-collapsed');
       syncBackdrop();
     }
 
